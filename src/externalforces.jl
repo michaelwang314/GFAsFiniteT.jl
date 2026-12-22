@@ -1,21 +1,21 @@
-abstract type ExternalForce end
+abstract type AbstractExternalForce{dim} end
 
 ###########################################################################################################################################
 # 
 ###########################################################################################################################################
 
-struct ConstantForce <: ExternalForce
-    force::SVector{3, Float64}
+struct ConstantForce{dim} <: AbstractExternalForce{dim}
+    force::SVector{dim, Float64}
 
-    particles::Vector{Particle}
+    particles::Vector{Particle{dim}}
 
     multithreaded::Bool
 end
-ConstantForce(force::Vector{Float64}, particles::Vector{Particle}; multithreaded::Bool = false) = ConstantForce(force, particles, multithreaded)
 
-function compute_forces!(cf::ConstantForce)
-    @use_threads cf.multithreaded for particle in cf.particles
-        particle.force .+= cf.force
+function compute_forces!(constant_force::ConstantForce)
+    force = constant_force.force
+    @use_threads constant_force.multithreaded for particle in constant_force.particles
+        particle.force .+= force
     end
 end
 
@@ -23,20 +23,15 @@ end
 # 
 ###########################################################################################################################################
 
-struct HarmonicTrap <: ExternalForce
+struct HarmonicTrap{dim} <: AbstractExternalForce{dim}
     k::Float64
-    r0::SVector{3, Int64}
+    r0::SVector{dim, Int64}
 
-    particles::Vector{Particle}
+    particles::Vector{Particle{dim}}
     
     multithreaded::Bool
 end
-HarmonicTrap(k::Float64, r0::Vector{Float64}, particles::Vector{Particle}; multithreaded::Bool = false) = HarmonicTrap(k, r0, particles, multithreaded)
 
-function compute_forces!(ht::HarmonicTrap)
-    @use_threads ht.multithreaded for particle in ht.particles
-        particle.force[1] -= ht.k * (particle.position[1] - ht.r0[1])
-        particle.force[2] -= ht.k * (particle.position[2] - ht.r0[2])
-        particle.force[3] -= ht.k * (particle.position[3] - ht.r0[3])
-    end
+function compute_forces!(harmonic_trap::HarmonicTrap)
+
 end
