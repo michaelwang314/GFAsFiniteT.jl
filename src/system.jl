@@ -115,6 +115,10 @@ function run_simulation!(system::System, num_steps::Int64; trajectories::Union{T
             update_bodies!(integrator)
         end
 
+        for neighbor_list in system.neighbor_lists
+            update_neighbor_list!(neighbor_list)
+        end
+
         system.step += 1
         system.time = system.step * system.dt
 

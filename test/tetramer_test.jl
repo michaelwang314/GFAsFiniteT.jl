@@ -53,7 +53,7 @@ function run!()
     num_steps = parsed_args["num_steps"]
     
     histogram_interval = parsed_args["histogram_interval"]
-    output = parsed_args["histogram_interval"]
+    output = parsed_args["output"]
 
     # Initialize system
     system = System(box)
@@ -83,17 +83,23 @@ function run!()
 
     # Initialize interactions
     bonds = []
-    push!(bonds, (get_particle(subunits[1, 1], :eu), get_particle(subunits[2, 1], :wu)))
-    push!(bonds, (get_particle(subunits[1, 1], :ed), get_particle(subunits[2, 1], :wd)))
+    for j = 1 : 2
+        for (type1, type2) in [(:eu, :wu), (:ed, :wd)]
+            p1 = get_particle(subunits[1, j], type1)
+            p2 = get_particle(subunits[2, j], type2)
 
-    push!(bonds, (get_particle(subunits[1, 2], :eu), get_particle(subunits[2, 2], :wu)))
-    push!(bonds, (get_particle(subunits[1, 2], :ed), get_particle(subunits[2, 2], :wd)))
+            push!(bonds, (p1, p2), (p2, p1))
+        end
+    end
 
-    push!(bonds, (get_particle(subunits[1, 1], :nl), get_particle(subunits[1, 2], :sl)))
-    push!(bonds, (get_particle(subunits[1, 1], :nr), get_particle(subunits[1, 2], :sr)))
+    for i = 1 : 2
+        for (type1, type2) in [(:nl, :sl), (:nr, :sr)]
+            p1 = get_particle(subunits[i, 1], type1)
+            p2 = get_particle(subunits[i, 2], type2)
 
-    push!(bonds, (get_particle(subunits[2, 1], :nl), get_particle(subunits[2, 2], :sl)))
-    push!(bonds, (get_particle(subunits[2, 1], :nr), get_particle(subunits[2, 2], :sr)))
+            push!(bonds, (p1, p2), (p2, p1))
+        end
+    end
 
     bond_list = FixedBondList(bonds, box)
     hb_params = HarmonicBondParameters(k, r0)
