@@ -87,3 +87,11 @@ Fractional seconds are discarded, and hours may exceed 24.
                   lpad(minutes, 2, '0'), ":",
                   lpad(seconds, 2, '0'))
 end
+
+function save_data(filename::AbstractString; kwargs...)
+    JLD2.jldsave(filename; kwargs...)
+end
+
+function load_data(filename::AbstractString)
+    return JLD2.load(filename)
+end

@@ -32,7 +32,7 @@ function parse_cmd()
             default = 200_000_000
         "--output"
             arg_type = String
-            default = "TEST_OUTPUTS/"
+            default = "test/TEST_OUTPUTS/"
         "--histogram_interval"
             arg_type = Int64
             default = 10
@@ -62,6 +62,7 @@ function run!()
     
     histogram_interval = parsed_args["histogram_interval"]
     output = parsed_args["output"]
+    mkpath(output)
 
     # Initialize system
     system = System(box)
@@ -186,7 +187,7 @@ function run!()
             ],
             model_subunit.axes,
         );
-        color = :gray,
+        color = "#6F9FC6",
         edgecolor = :black,
         edgewidth = 1.5,
     )
@@ -214,11 +215,27 @@ function run!()
     # Render rigid bodies as disks
     shape_info = Graphics.shape_entries(
         :square,
-        Graphics.DiskShape(a / (2 * sqrt(2)));
-        color = :gray,
+        Graphics.DiskShape(a / 2);
+        color = "#6F9FC6",
         edgecolor = :black,
         edgewidth = 1.5,
     )
+    Graphics.render!(body_trajectories, shape_info)
+
+    # Save, load, and render
+    println("Saving, loading, and rendering...")
+    save_data(output * "test_system.jld2"; system = system)
+    data = load_data(output * "test_system.jld2")
+    system = data["system"]
+    run_simulation!(system, 1)
+
+    save_data(output * "test_trajectories.jld2"; trajectories = body_trajectories)
+    save_data(output * "test_shapes.jld2"; shape_info = shape_info)
+    save_data(output * "test_data.jld2"; trajectories = body_trajectories, shape_info = shape_info)
+
+    data = load_data(output * "test_data.jld2")
+    body_trajectories = data["trajectories"]
+    shape_info = data["shape_info"]
     Graphics.render!(body_trajectories, shape_info)
 end
 run!()

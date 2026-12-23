@@ -210,7 +210,7 @@ function update_objects!(vertices::Observable, bodies::AbstractVector{<:RigidBod
     vertices[] = get_polyhedron_vertices(bodies, shape; offsets)
 end
 
-# Preserve a concrete element type for dispatch even when the history vector is abstractly typed.
+# Group bodies into vectors compatible with each shape's rendering methods.
 function grouped_bodies(bodies, indices, shape::DiskShape)
     return AbstractBody{2}[bodies[i] for i in indices]
 end
@@ -321,7 +321,7 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
 
     frame_slider = Slider(
         controls[1, 1],
-        range = 1:length(history),
+        range = 1 : length(history),
         startvalue = 1,
         linewidth = 20,
         height = 35,

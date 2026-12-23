@@ -28,7 +28,7 @@ module GFAsFiniteT
     export System, Trajectories, 
            add_components!, run_simulation!
 
-    export wrap, wrap!, wrap_displacement, hr_min_sec
+    export wrap, wrap!, wrap_displacement, hr_min_sec, save_data, load_data
     export use_threads
 
     include("utils.jl")
