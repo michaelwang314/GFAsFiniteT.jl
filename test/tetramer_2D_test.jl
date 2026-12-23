@@ -187,8 +187,8 @@ function run!()
             model_subunit.axes,
         );
         color = :gray,
-        strokecolor = :black,
-        strokewidth = 1.5,
+        edgecolor = :black,
+        edgewidth = 1.5,
     )
     Graphics.render!(body_trajectories, shape_info)
 
@@ -198,17 +198,27 @@ function run!()
             [:eu, :ed, :nl, :nr, :wu, :wd, :sl, :sr],
             Graphics.DiskShape(0.1);
             color = :red,
-            strokecolor = :black,
-            strokewidth = 1.5,
+            edgecolor = :black,
+            edgewidth = 1.5,
         ),
         Graphics.shape_entries(
             :c,
             Graphics.DiskShape(a / (2 * sqrt(2)));
             color = :gray,
-            strokecolor = :black,
-            strokewidth = 1.5,
+            edgecolor = :black,
+            edgewidth = 1.5,
         ),
     )
     Graphics.render!(particle_trajectories, shape_info)
+
+    # Render rigid bodies as disks
+    shape_info = Graphics.shape_entries(
+        :square,
+        Graphics.DiskShape(a / (2 * sqrt(2)));
+        color = :gray,
+        edgecolor = :black,
+        edgewidth = 1.5,
+    )
+    Graphics.render!(body_trajectories, shape_info)
 end
 run!()

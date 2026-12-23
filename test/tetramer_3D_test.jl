@@ -188,20 +188,13 @@ function run!()
     # Run simulation
     run_simulation!(system, num_steps; trajectories = [body_trajectories, particle_trajectories])
 
-    
     # Render rigid bodies
     shape_info = Graphics.shape_entries(
         :cuboid,
         Graphics.PolyhedronShape(
             [
-                [a / 2, 0.0, t / 2],
-                [0.0, a / 2, t / 2],
-                [-a / 2, 0.0, t / 2],
-                [0.0, -a / 2, t / 2],
-                [a / 2, 0.0, -t / 2],
-                [0.0, a / 2, -t / 2],
-                [-a / 2, 0.0, -t / 2],
-                [0.0, -a / 2, -t / 2],
+                [a / 2, 0.0, t / 2], [0.0, a / 2, t / 2], [-a / 2, 0.0, t / 2], [0.0, -a / 2, t / 2],
+                [a / 2, 0.0, -t / 2], [0.0, a / 2, -t / 2], [-a / 2, 0.0, -t / 2], [0.0, -a / 2, -t / 2],
             ],
             [
                 [1, 2, 3, 4],
@@ -233,6 +226,13 @@ function run!()
         ),
     )
     Graphics.render!(particle_trajectories, shape_info)
-    
+
+    # Render rigid bodies as spheres
+    shape_info = Graphics.shape_entries(
+        :cuboid,
+        Graphics.SphereShape(a / (2 * sqrt(2)));
+        color = :gray,
+    )
+    Graphics.render!(body_trajectories, shape_info)
 end
 run!()

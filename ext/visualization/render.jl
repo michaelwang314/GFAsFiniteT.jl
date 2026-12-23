@@ -1,157 +1,293 @@
-function initialize_object(ax, body::Particle{2}, shape::DiskShape; offset = SVector(0.0, 0.0), kwargs...)
-    position = Observable(Point2f((body.position .+ offset)...))
-    plot = scatter!(ax, position;
+get_center(body::Particle) = body.position
+get_center(body::RigidBody) = body.centroid
+
+function initialize_objects(ax, bodies::AbstractVector{<:AbstractBody{2}}, shape::DiskShape;
+    offsets = [SVector(0.0, 0.0)], kwargs...)
+    properties = (; kwargs...)
+    edgecolor = get(properties, :edgecolor, :black)
+    edgewidth = get(properties, :edgewidth, 0.0)
+    plot_kwargs = Base.structdiff(properties, (; edgecolor, edgewidth))
+
+    positions = Observable([
+        Point2f((get_center(body) .+ offset)...)
+        for offset in offsets for body in bodies
+    ])
+
+    plot = scatter!(ax, positions;
         marker = :circle,
         markersize = 2 * shape.radius,
         markerspace = :data,
-        kwargs...
+        strokecolor = edgecolor,
+        strokewidth = edgewidth,
+        plot_kwargs...
     )
-    return (observable = position, plot = plot)
+
+    return (observable = positions, plot = plot)
 end
 
-function update_object!(position::Observable, body::Particle{2}, shape::DiskShape; offset = SVector(0.0, 0.0))
-    position[] = Point2f((body.position .+ offset)...)
-end
-
-function get_polygon_vertices(body::RigidBody{2}, shape::PolygonShape; offset = SVector(0.0, 0.0))
-    centroid = body.centroid
-    e1 = body.axes[1]
-    e2 = body.axes[2]
-
-    return [
-        Point2f(
-            centroid[1] + vertex[1] * e1[1] + vertex[2] * e2[1] + offset[1],
-            centroid[2] + vertex[1] * e1[2] + vertex[2] * e2[2] + offset[2],
-        )
-        for vertex in shape.vertices
+function update_objects!(positions::Observable, bodies::AbstractVector{<:AbstractBody{2}}, shape::DiskShape;
+    offsets = [SVector(0.0, 0.0)])
+    positions[] = [
+        Point2f((get_center(body) .+ offset)...)
+        for offset in offsets for body in bodies
     ]
 end
 
-function initialize_object(ax, body::RigidBody{2}, shape::PolygonShape; offset = SVector(0.0, 0.0), kwargs...)
-    polygon_vertices = Observable(get_polygon_vertices(body, shape; offset))
-    plot = poly!(ax, polygon_vertices; kwargs...)
-    return (observable = polygon_vertices, plot = plot)
-end
+function get_polygons(bodies::AbstractVector{<:RigidBody{2}}, shape::PolygonShape;
+    offsets = [SVector(0.0, 0.0)])
+    polygons = GeometryBasics.Polygon[]
+    for offset in offsets
+        for body in bodies
+            centroid = body.centroid
+            e1 = body.axes[1]
+            e2 = body.axes[2]
 
-function update_object!(polygon_vertices::Observable, body::RigidBody{2}, shape::PolygonShape; offset = SVector(0.0, 0.0))
-    polygon_vertices[] = get_polygon_vertices(body, shape; offset)
-end
+            polygon_vertices = [
+                Point2f(
+                    centroid[1] + vertex[1] * e1[1] + vertex[2] * e2[1] + offset[1],
+                    centroid[2] + vertex[1] * e1[2] + vertex[2] * e2[2] + offset[2],
+                )
+                for vertex in shape.vertices
+            ]
 
-function initialize_object(ax, body::Particle{3}, shape::SphereShape; offset = SVector(0.0, 0.0, 0.0), kwargs...)
-    position = Observable(Point3f((body.position .+ offset)...))
-    plot = meshscatter!(ax, position;
-        marker = Sphere(Point3f(0, 0, 0), 1.0f0),
-        markersize = shape.radius,
-        kwargs...
-    )
-    return (observable = position, plot = plot)
-end
-
-function update_object!(position::Observable, body::Particle{3}, shape::SphereShape; offset = SVector(0.0, 0.0, 0.0))
-    position[] = Point3f((body.position .+ offset)...)
-end
-
-function get_polyhedron_vertices(body::RigidBody{3}, shape::PolyhedronShape; offset = SVector(0.0, 0.0, 0.0))
-    centroid = body.centroid
-    e1 = body.axes[1]
-    e2 = body.axes[2]
-    e3 = body.axes[3]
-
-    return [
-        Point3f(
-            centroid[1] + vertex[1] * e1[1] + vertex[2] * e2[1] + vertex[3] * e3[1] + offset[1],
-            centroid[2] + vertex[1] * e1[2] + vertex[2] * e2[2] + vertex[3] * e3[2] + offset[2],
-            centroid[3] + vertex[1] * e1[3] + vertex[2] * e2[3] + vertex[3] * e3[3] + offset[3],
-        )
-        for vertex in shape.vertices
-    ]
-end
-
-function triangulate_faces(faces::Vector{Vector{Int64}})
-    triangles = NTuple{3, Int64}[]
-
-    for face in faces
-        for i in 2 : length(face) - 1
-            push!(triangles, (face[1], face[i], face[i + 1]))
+            push!(polygons, GeometryBasics.Polygon(polygon_vertices))
         end
     end
 
-    return triangles
+    return polygons
 end
 
-function get_polyhedron_edges(vertices, faces)
+function initialize_objects(ax, bodies::AbstractVector{<:RigidBody{2}}, shape::PolygonShape;
+    offsets = [SVector(0.0, 0.0)], kwargs...)
+    properties = (; kwargs...)
+    edgecolor = get(properties, :edgecolor, :black)
+    edgewidth = get(properties, :edgewidth, 0.0)
+    plot_kwargs = Base.structdiff(properties, (; edgecolor, edgewidth))
+
+    polygons = Observable(get_polygons(bodies, shape; offsets))
+
+    plot = poly!(ax, polygons;
+        strokecolor = edgecolor,
+        strokewidth = edgewidth,
+        plot_kwargs...
+    )
+    return (observable = polygons, plot = plot)
+end
+
+function update_objects!(polygons::Observable, bodies::AbstractVector{<:RigidBody{2}}, shape::PolygonShape;
+    offsets = [SVector(0.0, 0.0)])
+    polygons[] = get_polygons(bodies, shape; offsets)
+end
+
+function initialize_objects(ax, bodies::AbstractVector{<:AbstractBody{3}}, shape::SphereShape;
+    offsets = [SVector(0.0, 0.0, 0.0)], kwargs...)
+
+    properties = (; kwargs...)
+    plot_kwargs = Base.structdiff(properties, (; edgecolor = nothing, edgewidth = nothing))
+
+    positions = Observable([
+        Point3f((get_center(body) .+ offset)...)
+        for offset in offsets for body in bodies
+    ])
+
+    plot = meshscatter!(ax, positions;
+        marker = Sphere(Point3f(0, 0, 0), 1.0f0),
+        markersize = shape.radius,
+        plot_kwargs...
+    )
+
+    return (observable = positions, plot = plot)
+end
+
+function update_objects!(positions::Observable, bodies::AbstractVector{<:AbstractBody{3}}, shape::SphereShape;
+    offsets = [SVector(0.0, 0.0, 0.0)])
+    positions[] = [
+        Point3f((get_center(body) .+ offset)...)
+        for offset in offsets for body in bodies
+    ]
+end
+
+function get_polyhedron_vertices(bodies::AbstractVector{<:RigidBody{3}}, shape::PolyhedronShape;
+    offsets = [SVector(0.0, 0.0, 0.0)])
+    vertices = Point3f[]
+    for offset in offsets
+        for body in bodies
+            centroid = body.centroid
+            e1 = body.axes[1]
+            e2 = body.axes[2]
+            e3 = body.axes[3]
+
+            polyhedron_vertices = [
+                Point3f(
+                    centroid[1] + vertex[1] * e1[1] + vertex[2] * e2[1] + vertex[3] * e3[1] + offset[1],
+                    centroid[2] + vertex[1] * e1[2] + vertex[2] * e2[2] + vertex[3] * e3[2] + offset[2],
+                    centroid[3] + vertex[1] * e1[3] + vertex[2] * e2[3] + vertex[3] * e3[3] + offset[3],
+                )
+                for vertex in shape.vertices
+            ]
+
+            append!(vertices, polyhedron_vertices)
+        end
+    end
+    return vertices
+end
+
+function initialize_objects(ax, bodies::AbstractVector{<:RigidBody{3}}, shape::PolyhedronShape;
+    offsets = [SVector(0.0, 0.0, 0.0)], kwargs...)
+    properties = (; kwargs...)
+    edgecolor = get(properties, :edgecolor, :black)
+    edgewidth = get(properties, :edgewidth, 0.0)
+    plot_kwargs = Base.structdiff(properties, (; edgecolor, edgewidth))
+
+    # Construct triangle and edge indices for a single polyhedron
+    triangles = NTuple{3, Int64}[]
     edges = Set{Tuple{Int64, Int64}}()
 
-    for face in faces
+    for face in shape.faces
+        for i in 2 : length(face) - 1
+            push!(triangles, (face[1], face[i], face[i + 1]))
+        end
+
         for i in eachindex(face)
             a = face[i]
             b = face[mod1(i + 1, length(face))]
             push!(edges, minmax(a, b))
         end
     end
+    # Expand indices across all bodies and periodic images
+    num_vertices = length(shape.vertices)
+    num_instances = length(bodies) * length(offsets)
 
-    points = Point3f[]
-    for (a, b) in sort!(collect(edges))
-        push!(points, vertices[a], vertices[b])
+    batched_triangles = GeometryBasics.TriangleFace{Int}[]
+    batched_edges = Tuple{Int64, Int64}[]
+
+    sorted_edges = sort!(collect(edges))
+
+    for instance in 0 : num_instances - 1
+        shift = instance * num_vertices
+
+        for (a, b, c) in triangles
+            push!(batched_triangles,
+                GeometryBasics.TriangleFace{Int}(a + shift, b + shift, c + shift))
+        end
+
+        for (a, b) in sorted_edges
+            push!(batched_edges, (a + shift, b + shift))
+        end
     end
+    # Initialize observable vertices
+    vertices = Observable(get_polyhedron_vertices(bodies, shape; offsets))
 
-    return points
-end
-
-function initialize_object(ax, body::RigidBody{3}, shape::PolyhedronShape;
-    offset = SVector(0.0, 0.0, 0.0), edgecolor = :black, edgewidth = 1.5, kwargs...)
-
-    vertices = Observable(get_polyhedron_vertices(body, shape; offset))
-    triangles = [GeometryBasics.TriangleFace{Int}(t...) for t in triangulate_faces(shape.faces)]
-
+    # Construct batched mesh
     polyhedron_mesh = lift(vertices) do points
-        GeometryBasics.Mesh(points, triangles)
+        GeometryBasics.Mesh(points, batched_triangles)
     end
-    mesh_plot = mesh!(ax, polyhedron_mesh; kwargs...)
 
-    edge_points = lift(vertices) do points
-        get_polyhedron_edges(points, shape.faces)
+    mesh_plot = mesh!(ax, polyhedron_mesh; plot_kwargs...)
+
+    if edgewidth > 0
+        # Construct batched edges only when outlines are requested
+        edge_points = lift(vertices) do points
+            result = Point3f[]
+
+            for (a, b) in batched_edges
+                push!(result, points[a], points[b])
+            end
+
+            return result
+        end
+
+        edge_plot = linesegments!(ax, edge_points; color = edgecolor, linewidth = edgewidth)
+
+        return (observable = vertices, plot = (mesh_plot, edge_plot))
     end
-    edge_plot = linesegments!(ax, edge_points; color = edgecolor, linewidth = edgewidth)
 
-    return (observable = vertices, plot = (mesh_plot, edge_plot))
+    return (observable = vertices, plot = mesh_plot)
 end
 
-function update_object!(vertices::Observable, body::RigidBody{3}, shape::PolyhedronShape;
-    offset = SVector(0.0, 0.0, 0.0))
+function update_objects!(vertices::Observable, bodies::AbstractVector{<:RigidBody{3}}, shape::PolyhedronShape;
+    offsets = [SVector(0.0, 0.0, 0.0)])
+    vertices[] = get_polyhedron_vertices(bodies, shape; offsets)
+end
 
-    vertices[] = get_polyhedron_vertices(body, shape; offset)
+# Preserve a concrete element type for dispatch even when the history vector is abstractly typed.
+function grouped_bodies(bodies, indices, shape::DiskShape)
+    return AbstractBody{2}[bodies[i] for i in indices]
+end
+
+function grouped_bodies(bodies, indices, shape::SphereShape)
+    return AbstractBody{3}[bodies[i] for i in indices]
+end
+
+function grouped_bodies(bodies, indices, shape::PolygonShape)
+    return RigidBody{2}[bodies[i] for i in indices]
+end
+
+function grouped_bodies(bodies, indices, shape::PolyhedronShape)
+    return RigidBody{3}[bodies[i] for i in indices]
+end
+
+# Group every supported shape by geometry and plotting properties.
+function initialize_objects(ax, bodies::AbstractVector{<:AbstractBody{dim}}, shape_info::AbstractDict;
+    offsets = [zero(SVector{dim, Float64})]) where dim
+    objects = []
+    groups = []
+
+    for (n, body) in enumerate(bodies)
+        properties = get(shape_info, body.type, nothing)
+        isnothing(properties) && continue
+
+        shape = properties.shape
+        kwargs = Base.structdiff(properties, (; shape))
+
+        key = if shape isa PolyhedronShape
+            (typeof(shape), shape.vertices, shape.faces, kwargs)
+        elseif shape isa PolygonShape
+            (typeof(shape), shape.vertices, kwargs)
+        else
+            (typeof(shape), shape.radius, kwargs)
+        end
+
+        group_index = findfirst(group -> isequal(group.key, key), groups)
+        if isnothing(group_index)
+            push!(groups, (key = key, indices = Int[], shape = shape, kwargs = kwargs))
+            group_index = length(groups)
+        end
+
+        push!(groups[group_index].indices, n)
+    end
+
+    for group in groups
+        object = initialize_objects(
+            ax, grouped_bodies(bodies, group.indices, group.shape), group.shape;
+            offsets, group.kwargs...
+        )
+        push!(objects, (indices = group.indices, object = object,
+            shape = group.shape, offsets = offsets))
+    end
+
+    return objects
+end
+
+function update_objects!(objects::AbstractVector, bodies::AbstractVector{<:AbstractBody})
+    for entry in objects
+        update_objects!(
+            entry.object.observable, grouped_bodies(bodies, entry.indices, entry.shape), entry.shape;
+            offsets = entry.offsets
+        )
+    end
 end
 
 function initialize_periodic_images!(ax, bodies::Vector{<:AbstractBody{dim}}, shape_info, box::SVector{dim, Float64}) where dim
-    periodic_objects = []
-
+    offsets = SVector{dim, Float64}[]
     for indices in CartesianIndices(ntuple(_ -> -1 : 1, dim))
-        if iszero(indices)
-            continue
-        end
-
-        offset = SVector{dim, Float64}(ntuple(i -> indices[i] * box[i], dim))
-
-        for (n, body) in enumerate(bodies)
-            properties = get(shape_info, body.type, nothing)
-            if !isnothing(properties)
-                shape = properties.shape
-                kwargs = Base.structdiff(properties, NamedTuple{(:shape,)}((shape,)))
-                object = initialize_object(ax, body, shape; offset, kwargs...)
-                push!(periodic_objects, (index = n, object = object, shape = shape, offset = offset))
-            end
-        end
+        iszero(indices) && continue
+        push!(offsets, SVector{dim, Float64}(ntuple(i -> indices[i] * box[i], dim)))
     end
-
-    return periodic_objects
+    return initialize_objects(ax, bodies, shape_info; offsets)
 end
 
-function render!(
-    trajectories::Trajectories{2},
-    shape_info::AbstractDict{Symbol, <:NamedTuple};
-    show_box::Bool = true
-)
+function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol, <:NamedTuple}; show_box::Bool = true)
     history = trajectories.history
     if isempty(history)
         error("Cannot render an empty trajectory.")
@@ -160,7 +296,6 @@ function render!(
 
     fig = Figure()
     ax = Axis(fig[1, 1], aspect = DataAspect(), xgridvisible = false, ygridvisible = false)
-
     deregister_interaction!(ax, :rectanglezoom)
     ax.panbutton = Mouse.left
 
@@ -177,16 +312,7 @@ function render!(
         )
     end
 
-    objects = []
-    for (n, body) in enumerate(history[1])
-        properties = get(shape_info, body.type, nothing)
-        if !isnothing(properties)
-            shape = properties.shape
-            kwargs = Base.structdiff(properties, NamedTuple{(:shape,)}((shape,)))
-            object = initialize_object(ax, body, shape; kwargs...)
-            push!(objects, (index = n, object = object, shape = shape))
-        end
-    end
+    objects = initialize_objects(ax, history[1], shape_info)
 
     # Controls below the plot
     controls = GridLayout(fig[2, 1])
@@ -219,17 +345,9 @@ function render!(
     )
 
     button_controls = GridLayout(controls[2, 1], colgap = 10)
-
-    reset_view = Button(
-        button_controls[1, 1],
-        label = "Reset",
-        width = 80,
-        height = 30
-    )
-
+    reset_view = Button(button_controls[1, 1], label = "Reset", width = 80, height = 30)
     Label(button_controls[1, 2], "Periodic view:")
     periodic_toggle = Toggle(button_controls[1, 3], active = false)
-
     periodic_objects = []
 
     on(reset_view.clicks) do _
@@ -243,32 +361,26 @@ function render!(
     end
 
     on(frame_slider.value) do frame
-        for object in objects
-            body = history[frame][object.index]
-            update_object!(object.object.observable, body, object.shape)
-        end
-
-        for object in periodic_objects
-            body = history[frame][object.index]
-            update_object!(object.object.observable, body, object.shape; offset = object.offset)
-        end
+        update_objects!(objects, history[frame])
+        update_objects!(periodic_objects, history[frame])
     end
 
     on(periodic_toggle.active) do active
         if active
             frame = frame_slider.value[]
-            append!(periodic_objects, initialize_periodic_images!(ax, history[frame], shape_info, box))
-
-            xlims!(ax, -box[1], 2 * box[1])
-            ylims!(ax, -box[2], 2 * box[2])
+            append!(periodic_objects,
+                initialize_periodic_images!(ax, history[frame], shape_info, box))
         else
             for object in periodic_objects
-                delete!(ax, object.object.plot)
+                if object.object.plot isa Tuple
+                    for plot in object.object.plot
+                        delete!(ax, plot)
+                    end
+                else
+                    delete!(ax, object.object.plot)
+                end
             end
             empty!(periodic_objects)
-
-            xlims!(ax, 0, box[1])
-            ylims!(ax, 0, box[2])
         end
     end
 
@@ -282,11 +394,7 @@ function render!(
     wait(screen)
 end
 
-function render!(
-    trajectories::Trajectories{3},
-    shape_info::AbstractDict{Symbol, <:NamedTuple};
-    show_box::Bool = true
-)
+function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol, <:NamedTuple}; show_box::Bool = true)
     history = trajectories.history
     if isempty(history)
         error("Cannot render an empty trajectory.")
@@ -313,28 +421,16 @@ function render!(
     if show_box
         # Draw the 12 edges of the simulation box
         for i in 0 : 1, j in 0 : 1
-            lines!(scene, [0, box[1]], [i * box[2], i * box[2]], [j * box[3], j * box[3]],
-                color = :black, linewidth = 2
-            )
-            lines!(scene, [i * box[1], i * box[1]], [0, box[2]], [j * box[3], j * box[3]],
-                color = :black, linewidth = 2
-            )
-            lines!(scene, [i * box[1], i * box[1]], [j * box[2], j * box[2]], [0, box[3]],
-                color = :black, linewidth = 2
-            )
+            lines!(scene, [0, box[1]], [i * box[2], i * box[2]], [j * box[3], j * box[3]];
+                color = :black, linewidth = 2)
+            lines!(scene, [i * box[1], i * box[1]], [0, box[2]], [j * box[3], j * box[3]];
+                color = :black, linewidth = 2)
+            lines!(scene, [i * box[1], i * box[1]], [j * box[2], j * box[2]], [0, box[3]];
+                color = :black, linewidth = 2)
         end
     end
 
-    objects = []
-    for (n, body) in enumerate(history[1])
-        properties = get(shape_info, body.type, nothing)
-        if !isnothing(properties)
-            shape = properties.shape
-            kwargs = Base.structdiff(properties, NamedTuple{(:shape,)}((shape,)))
-            object = initialize_object(scene, body, shape; kwargs...)
-            push!(objects, (index = n, object = object, shape = shape))
-        end
-    end
+    objects = initialize_objects(scene, history[1], shape_info)
 
     # Controls below the plot
     controls = GridLayout(fig[2, 1])
@@ -343,7 +439,7 @@ function render!(
 
     frame_slider = Slider(
         controls[1, 1],
-        range = 1:length(history),
+        range = 1 : length(history),
         startvalue = 1,
         linewidth = 20,
         height = 35,
@@ -367,17 +463,9 @@ function render!(
     )
 
     button_controls = GridLayout(controls[2, 1], colgap = 10)
-
-    reset_view = Button(
-        button_controls[1, 1],
-        label = "Reset",
-        width = 80,
-        height = 30
-    )
-
+    reset_view = Button(button_controls[1, 1], label = "Reset", width = 80, height = 30)
     Label(button_controls[1, 2], "Periodic view:")
     periodic_toggle = Toggle(button_controls[1, 3], active = false)
-
     periodic_objects = []
 
     on(reset_view.clicks) do _
@@ -385,23 +473,15 @@ function render!(
     end
 
     on(frame_slider.value) do frame
-        for object in objects
-            body = history[frame][object.index]
-            update_object!(object.object.observable, body, object.shape)
-        end
-
-        for object in periodic_objects
-            body = history[frame][object.index]
-            update_object!(object.object.observable, body, object.shape; offset = object.offset)
-        end
+        update_objects!(objects, history[frame])
+        update_objects!(periodic_objects, history[frame])
     end
 
     on(periodic_toggle.active) do active
         if active
             frame = frame_slider.value[]
-            append!(periodic_objects, initialize_periodic_images!(scene, history[frame], shape_info, box))
-
-            reset_camera!(true)
+            append!(periodic_objects,
+                initialize_periodic_images!(scene, history[frame], shape_info, box))
         else
             for object in periodic_objects
                 if object.object.plot isa Tuple
@@ -413,8 +493,6 @@ function render!(
                 end
             end
             empty!(periodic_objects)
-
-            reset_camera!(false)
         end
     end
 
