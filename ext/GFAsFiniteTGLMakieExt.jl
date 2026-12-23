@@ -1,7 +1,11 @@
 module GFAsFiniteTGLMakieExt
     using GFAsFiniteT
+    using StaticArrays
+    using LinearAlgebra
     using GLMakie
 
-    include("shapes.jl")
-    include("render.jl")
+    export render!
+
+    include("visualization/shapes.jl")
+    include("visualization/render.jl")
 end

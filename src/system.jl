@@ -83,18 +83,40 @@ function add_components!(system::System, components...)
     end
 end
 
-mutable struct Trajectories
-    history::Vector{Vector{<:AbstractBody}}
+mutable struct Trajectories{dim}
+    tracked_bodies::Vector{<:AbstractBody{dim}}
+    history::Vector{Vector{<:AbstractBody{dim}}}
 
     start::Int64
     period::Int64
+
+    box::SVector{dim, Float64}
 end
 
-function Trajectories(period::Int64; start::Int64 = 1)
-    return Trajectories(Vector{<:AbstractBody}[], start, period)
+function Trajectories(tracked_bodies::Vector{<:AbstractBody{dim}}, period::Int64, box::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}}; start::Int64 = 1) where dim
+    if length(box) != dim
+        throw(DimensionMismatch("Box dimension $(length(box)) does not match body dimension $dim."))
+    end
+    return Trajectories{dim}(tracked_bodies, Vector{<:AbstractBody{dim}}[], start, period, SVector{dim, Float64}(box))
 end
 
-function run_simulation!(system::System, num_steps::Int64; trajectories::Union{Trajectories, Nothing} = nothing, message_interval::Union{Float64, Nothing} = 10.0)
+function run_simulation!(
+    system::System{dim},
+    num_steps::Int64;
+    trajectories::Union{
+        Trajectories{dim},
+        AbstractVector{<:Trajectories{dim}},
+        Tuple{Vararg{Trajectories{dim}}},
+        Nothing
+    } = nothing,
+    message_interval::Union{Float64, Nothing} = 10.0
+) where dim
+    if isnothing(trajectories)
+        trajectories = ()
+    elseif trajectories isa Trajectories
+        trajectories = (trajectories,)
+    end
+    
     prev_step = 0
     time_elapsed = 0.0
     interval_start = time()
@@ -122,8 +144,10 @@ function run_simulation!(system::System, num_steps::Int64; trajectories::Union{T
         system.step += 1
         system.time = system.step * system.dt
 
-        if !isnothing(trajectories) && system.step >= trajectories.start && system.step % trajectories.period == 0
-            push!(trajectories.history, deepcopy(system.bodies))
+        for trajectory in trajectories
+            if system.step >= trajectory.start && system.step % trajectory.period == 0
+                push!(trajectory.history, deepcopy(trajectory.tracked_bodies))
+            end
         end
 
         if !isnothing(message_interval)
@@ -140,5 +164,7 @@ function run_simulation!(system::System, num_steps::Int64; trajectories::Union{T
             end
         end
     end
-    println("Average steps/s: ", round(num_steps / time_elapsed, digits = 1))
+    if !isnothing(message_interval)
+        println("Average steps/s: ", round(num_steps / time_elapsed, digits = 1))
+    end
 end

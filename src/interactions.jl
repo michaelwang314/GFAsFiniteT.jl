@@ -69,7 +69,26 @@ function compute_forces!(lennard_jones::LennardJones{dim, CellList{dim}}) where 
 end
 
 function compute_forces!(lennard_jones::LennardJones{dim, FixedBondList{dim}}) where dim
+    bond_list = lennard_jones.neighbor_list
+    box = bond_list.box
+    parameters = lennard_jones.parameters
 
+    @use_threads lennard_jones.multithreaded for (particle, neighbors) in bond_list.bonds
+        position = SVector{dim, Float64}(particle.position)
+        force = zero(SVector{dim, Float64})
+        for neighbor in neighbors
+            params = parameters[particle.type, neighbor.type]
+            Δr = wrap_displacement.(position - SVector{dim, Float64}(neighbor.position), box)
+            Δr² = dot(Δr, Δr)
+            if 0.0 < Δr² < params.r_cut^2
+                val = (params.σ^2 / Δr²)^3
+                coef = params.ϵ * (48.0 * val - 24.0) * val / Δr²
+
+                force += coef * Δr
+            end
+        end
+        particle.force .+= force
+    end
 end
 
 ###########################################################################################################################################
@@ -126,7 +145,6 @@ function compute_forces!(morse::Morse{dim, CellList{dim}}) where dim
                     if params !== nothing
                         Δr = wrap_displacement.(position - SVector{dim, Float64}(neighbor.position), box)
                         Δr² = dot(Δr, Δr)
-
                         if 0.0 < Δr² < params.r_cut^2
                             r = sqrt(Δr²)
                             val = exp(-params.α * (r - params.r0))
@@ -137,6 +155,30 @@ function compute_forces!(morse::Morse{dim, CellList{dim}}) where dim
                     end
                 end
                 index = next_index[index]
+            end
+        end
+        particle.force .+= force
+    end
+end
+
+function compute_forces!(morse::Morse{dim, FixedBondList{dim}}) where dim
+    bond_list = morse.neighbor_list
+    box = bond_list.box
+    parameters = morse.parameters
+
+    @use_threads morse.multithreaded for (particle, neighbors) in bond_list.bonds
+        position = SVector{dim, Float64}(particle.position)
+        force = zero(SVector{dim, Float64})
+        for neighbor in neighbors
+            params = parameters[particle.type, neighbor.type]
+            Δr = wrap_displacement.(position - SVector{dim, Float64}(neighbor.position), box)
+            Δr² = dot(Δr, Δr)
+            if 0.0 < Δr² < params.r_cut^2
+                r = sqrt(Δr²)
+                val = exp(-params.α * (r - params.r0))
+                coef = 2 * params.α * params.D0 * val * (val - 1.0) / r
+
+                force += coef * Δr
             end
         end
         particle.force .+= force

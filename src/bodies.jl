@@ -37,10 +37,12 @@ mutable struct RigidBody{dim} <: AbstractBody{dim}
     γ_rot::SVector{3, Float64}
     μ_rot::SVector{3, Float64}
     axes::SVector{3, MVector{3, Float64}}
+
+    type::Symbol
     body_id::Symbol
 end
 
-function RigidBody(particles::Vector{Particle{dim}}; body_id::Symbol = gensym(:body)) where dim
+function RigidBody(particles::Vector{Particle{dim}}, type::Symbol; body_id::Symbol = gensym(:body)) where dim
     centroid = zeros(dim)
     γ_trans = 0.0
     for particle in particles
@@ -77,7 +79,7 @@ function RigidBody(particles::Vector{Particle{dim}}; body_id::Symbol = gensym(:b
     tolerance = 1e-12 * maximum(γ_rot)
     μ_rot = map(γ -> γ > tolerance ? 1 / γ : 0.0, γ_rot)
 
-    return RigidBody{dim}(particles, centroid, γ_trans, γ_rot, μ_rot, axes, body_id)
+    return RigidBody{dim}(particles, centroid, γ_trans, γ_rot, μ_rot, axes, type, body_id)
 end
 
 function duplicate(body::RigidBody; body_id::Symbol = gensym(:body))

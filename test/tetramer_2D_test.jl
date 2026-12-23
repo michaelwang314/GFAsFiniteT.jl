@@ -1,0 +1,212 @@
+using GFAsFiniteT
+using ArgParse
+
+import GLMakie
+const Graphics = renderer()
+
+function parse_cmd()
+    s = ArgParseSettings()
+    @add_arg_table s begin
+        "--shape"
+            arg_type = String
+            default = "square"
+            range_tester = shape -> shape in ("square", "triangle")
+        "--lj_method"
+            arg_type = String
+            default = "celllist"
+            range_tester = method -> method in ("celllist", "fixed")
+        "--ktwist"
+            arg_type = Float64
+            default = 0.0
+        "--k"
+            arg_type = Float64
+            default = 1000.0
+        "--r0"
+            arg_type = Float64
+            default = 0.0
+        "--dt"
+            arg_type = Float64
+            default = 0.00005
+        "--num_steps"
+            arg_type = Int64
+            default = 200_000_000
+        "--output"
+            arg_type = String
+            default = "TEST_OUTPUTS/"
+        "--histogram_interval"
+            arg_type = Int64
+            default = 10
+    end
+    return parse_args(s)
+end
+
+function run!()
+    # Initialize parameters
+    parsed_args = parse_cmd()
+    shape = parsed_args["shape"]
+    lj_method = parsed_args["lj_method"]
+
+    ktwist = parsed_args["ktwist"]
+    k = parsed_args["k"]
+    w = sqrt(2 * ktwist / k)
+    r0 = parsed_args["r0"]
+    a = 1.0
+
+    L = 5.0
+    box = [L, L]
+
+    kT = 1.0
+
+    dt = parsed_args["dt"]
+    num_steps = parsed_args["num_steps"]
+    
+    histogram_interval = parsed_args["histogram_interval"]
+    output = parsed_args["output"]
+
+    # Initialize system
+    system = System(box)
+
+    # Initialize subunits
+    model_subunit = RigidBody(
+        [
+            Particle([a / 2, w / 2], :eu), Particle([a / 2, -w / 2], :ed), 
+            Particle([-w / 2, a / 2], :nl), Particle([w / 2, a / 2], :nr),
+            Particle([-a / 2, w / 2], :wu), Particle([-a / 2, -w / 2], :wd),
+            Particle([-w / 2, -a / 2], :sl), Particle([w / 2, -a / 2], :sr),
+            Particle([0.0, 0.0], :c),
+        ], 
+        :square,
+    )
+
+    spacing = a + r0
+    offset = (L - spacing) / 2
+    subunits = [
+        begin
+            new_subunit = duplicate(model_subunit)
+            translate!(new_subunit, [offset + (i - 1) * spacing, offset + (j - 1) * spacing])
+            new_subunit
+        end
+        for i = 1 : 2, j = 1 : 2
+    ]
+
+    bodies = subunits[:]
+    excluders = get_particles(bodies, :c)
+
+    # Initialize interactions
+    hb_bonds = []
+    for j = 1 : 2
+        for (type1, type2) in [(:eu, :wu), (:ed, :wd)]
+            p1 = get_particle(subunits[1, j], type1)
+            p2 = get_particle(subunits[2, j], type2)
+
+            push!(hb_bonds, (p1, p2), (p2, p1))
+        end
+    end
+
+    for i = 1 : 2
+        for (type1, type2) in [(:nl, :sl), (:nr, :sr)]
+            p1 = get_particle(subunits[i, 1], type1)
+            p2 = get_particle(subunits[i, 2], type2)
+
+            push!(hb_bonds, (p1, p2), (p2, p1))
+        end
+    end
+
+    hb_bond_list = FixedBondList(hb_bonds, box)
+    hb_params = HarmonicBondParameters(k, r0)
+    hb = HarmonicBond(
+        [
+            (:eu, :wu, hb_params), 
+            (:ed, :wd, hb_params),
+            (:nl, :sl, hb_params), 
+            (:nr, :sr, hb_params),
+        ], 
+        hb_bond_list,
+    )
+
+    if lj_method == "celllist"
+        σ = a / sqrt(2) * 2^(-1 / 6)
+        cell_list, _ = CellList(excluders, σ, box)
+        lj_params = LennardJonesParameters(1.0, σ, 2^(1 / 6) * σ)
+        lj = LennardJones(
+            [
+                (:c, :c, lj_params),
+            ],
+            cell_list,
+        )
+    elseif lj_method == "fixed"
+        lj_bonds = []
+        push!(lj_bonds, (get_particle(subunits[1, 1], :c), get_particle(subunits[2, 1], :c)))
+        push!(lj_bonds, (get_particle(subunits[2, 1], :c), get_particle(subunits[1, 1], :c)))
+        push!(lj_bonds, (get_particle(subunits[1, 2], :c), get_particle(subunits[2, 2], :c)))
+        push!(lj_bonds, (get_particle(subunits[2, 2], :c), get_particle(subunits[1, 2], :c)))
+        
+        push!(lj_bonds, (get_particle(subunits[1, 1], :c), get_particle(subunits[1, 2], :c)))
+        push!(lj_bonds, (get_particle(subunits[1, 2], :c), get_particle(subunits[1, 1], :c)))
+        push!(lj_bonds, (get_particle(subunits[2, 1], :c), get_particle(subunits[2, 2], :c)))
+        push!(lj_bonds, (get_particle(subunits[2, 2], :c), get_particle(subunits[2, 1], :c)))
+
+        σ = a / sqrt(2) * 2^(-1 / 6)
+        lj_bond_list = FixedBondList(lj_bonds, box)
+        lj_params = LennardJonesParameters(1.0, σ, 2^(1 / 6) * σ)
+        lj = LennardJones(
+            [
+                (:c, :c, lj_params),
+            ],
+            lj_bond_list,
+        )
+    end
+
+    # Initialize integrator
+    brownian = Brownian(bodies, kT, dt, box)
+
+    # Add components to system
+    if lj_method == "celllist"
+        add_components!(system, [bodies, [hb, lj], cell_list, brownian])
+    elseif lj_method == "fixed"
+        add_components!(system, [bodies, [hb, lj], brownian])
+    end
+
+    # Set save interval
+    body_trajectories = Trajectories(bodies, 1000, box; start = num_steps - 1000 * 100)
+    particle_trajectories = Trajectories(get_particles(bodies), 1000, box; start = num_steps - 1000 * 100)
+
+    # Run simulation
+    run_simulation!(system, num_steps; trajectories = [body_trajectories, particle_trajectories])
+
+    shape_info = Graphics.shape_entries(
+        :square,
+        Graphics.PolygonShape(
+            [
+                [a / 2, 0.0],
+                [0.0, a / 2],
+                [-a / 2, 0.0],
+                [0.0, -a / 2],
+            ],
+            model_subunit.axes,
+        );
+        color = :gray,
+        strokecolor = :black,
+        strokewidth = 1.5,
+    )
+    Graphics.render!(body_trajectories, shape_info)
+
+    shape_info = merge(
+        Graphics.shape_entries(
+            [:eu, :ed, :nl, :nr, :wu, :wd, :sl, :sr],
+            Graphics.DiskShape(0.1);
+            color = :red,
+            strokecolor = :black,
+            strokewidth = 1.5,
+        ),
+        Graphics.shape_entries(
+            :c,
+            Graphics.DiskShape(a / (2 * sqrt(2)));
+            color = :gray,
+            strokecolor = :black,
+            strokewidth = 1.5,
+        ),
+    )
+    Graphics.render!(particle_trajectories, shape_info)
+end
+run!()
