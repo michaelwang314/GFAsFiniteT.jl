@@ -2,8 +2,6 @@ using GFAsFiniteT
 using Profile
 using BenchmarkTools
 
-using GFAsFiniteT
-
 function initialize_system(;
     ktwist = 0.0,
     k = 1000.0,
@@ -34,7 +32,6 @@ function initialize_system(;
 
     spacing = a + r0
     offset = (L - spacing) / 2
-
     subunits = [
         begin
             new_subunit = duplicate(temp_subunit)
@@ -46,13 +43,11 @@ function initialize_system(;
         end
         for i in 1:2, j in 1:2
     ]
-
     bodies = subunits[:]
     excluders = get_particles(bodies, :c)
 
     # Initialize harmonic bonds (both directions)
     bonds = []
-
     for j in 1:2
         for (type1, type2) in [(:eu, :wu), (:ed, :wd)]
             p1 = get_particle(subunits[1, j], type1)
@@ -61,7 +56,6 @@ function initialize_system(;
             push!(bonds, (p1, p2), (p2, p1))
         end
     end
-
     for i in 1:2
         for (type1, type2) in [(:nl, :sl), (:nr, :sr)]
             p1 = get_particle(subunits[i, 1], type1)
@@ -70,10 +64,9 @@ function initialize_system(;
             push!(bonds, (p1, p2), (p2, p1))
         end
     end
-
     bond_list = FixedBondList(bonds, box)
+    
     hb_params = HarmonicBondParameters(k, r0)
-
     hb = HarmonicBond(
         [
             (:eu, :wu, hb_params),
@@ -89,7 +82,6 @@ function initialize_system(;
     cell_list, _ = CellList(excluders, σ, box)
 
     lj_params = LennardJonesParameters(1.0, σ, 2^(1 / 6) * σ)
-
     lj = LennardJones(
         [
             (:c, :c, lj_params),

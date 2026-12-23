@@ -3,7 +3,6 @@ mutable struct System{dim}
     neighbor_lists::Vector{AbstractNeighborList{dim}}
     interactions::Vector{AbstractInteraction{dim}}
     external_forces::Vector{AbstractExternalForce{dim}}
-    active_forces::Vector{AbstractActiveForce{dim}}
     integrators::Vector{AbstractIntegrator{dim}}
 
     callbacks::Any
@@ -23,7 +22,6 @@ function System(box::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}})
         AbstractNeighborList{dim}[],
         AbstractInteraction{dim}[],
         AbstractExternalForce{dim}[],
-        AbstractActiveForce{dim}[],
         AbstractIntegrator{dim}[],
         nothing,
         nothing,
@@ -51,10 +49,6 @@ end
 
 function add_component!(system::System{dim}, external_force::AbstractExternalForce{dim}) where dim
     push!(system.external_forces, external_force)
-end
-
-function add_component!(system::System{dim}, active_force::AbstractActiveForce{dim}) where dim
-    push!(system.active_forces, active_force)
 end
 
 function add_component!(system::System{dim}, integrator::AbstractIntegrator{dim}) where dim
@@ -127,10 +121,6 @@ function run_simulation!(
 
         for external_force in system.external_forces
             compute_forces!(external_force) 
-        end
-
-        for active_force in system.active_forces
-            compute_forces!(active_force)
         end
 
         for integrator in system.integrators

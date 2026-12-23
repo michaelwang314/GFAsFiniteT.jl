@@ -21,8 +21,6 @@ module GFAsFiniteT
     export AbstractExternalForce, 
            ConstantForce
 
-    export AbstractActiveForce
-
     export AbstractIntegrator, 
            Brownian, 
            update_bodies!, update_body!
@@ -38,7 +36,6 @@ module GFAsFiniteT
     include("neighborlists.jl")
     include("interactions.jl")
     include("externalforces.jl")
-    include("activeforces.jl")
     include("integrators.jl")
     include("system.jl")
 

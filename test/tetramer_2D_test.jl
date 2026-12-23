@@ -174,6 +174,7 @@ function run!()
     # Run simulation
     run_simulation!(system, num_steps; trajectories = [body_trajectories, particle_trajectories])
 
+    # Render rigid bodies
     shape_info = Graphics.shape_entries(
         :square,
         Graphics.PolygonShape(
@@ -191,6 +192,7 @@ function run!()
     )
     Graphics.render!(body_trajectories, shape_info)
 
+    # Render all particles
     shape_info = merge(
         Graphics.shape_entries(
             [:eu, :ed, :nl, :nr, :wu, :wd, :sl, :sr],
