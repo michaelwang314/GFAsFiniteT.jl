@@ -227,7 +227,7 @@ function run!()
     save_data(output * "test_system.jld2"; system = system)
     data = load_data(output * "test_system.jld2")
     system = data["system"]
-    run_simulation!(system, 1)
+    run_simulation!(system, 10)
 
     save_data(output * "test_trajectories.jld2"; trajectories = body_trajectories)
     save_data(output * "test_shapes.jld2"; shape_info = shape_info)

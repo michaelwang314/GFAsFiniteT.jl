@@ -7,7 +7,6 @@ authors = ["Michael Wang"]
 GeometryBasics = "5c1252a2-5f33-56bf-86c9-59e7332b4326"
 JLD2 = "033835bb-8acc-5ee8-8aae-3f567f8a3819"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
-Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
 StaticArrays = "90137ffa-7385-5640-81b9-e52037218182"
 
 [weakdeps]
@@ -20,7 +19,6 @@ GFAsFiniteTGLMakieExt = "GLMakie"
 GeometryBasics = "0.5.13"
 JLD2 = "0.6.8"
 LinearAlgebra = "1.11.0"
-Serialization = "1.11.0"
 StaticArrays = "1.9.15"
 julia = "1.6.7"
 

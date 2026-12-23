@@ -1,8 +1,7 @@
 module GFAsFiniteT
     using StaticArrays
-    using Serialization
     using LinearAlgebra
-    using JLD2
+    import JLD2
 
     export AbstractBody, 
            Particle, RigidBody, 
