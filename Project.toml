@@ -4,6 +4,7 @@ version = "1.0.0-DEV"
 authors = ["Michael Wang"]
 
 [deps]
+GeometryBasics = "5c1252a2-5f33-56bf-86c9-59e7332b4326"
 JLD2 = "033835bb-8acc-5ee8-8aae-3f567f8a3819"
 LinearAlgebra = "37e2e46d-f89d-539d-b4ee-838fcccc9c8e"
 Serialization = "9e88b42a-f829-5b0c-bbe9-9e923198166b"
@@ -16,6 +17,7 @@ GLMakie = "e9467ef8-e4e7-5192-8a1a-b1aee30e663a"
 GFAsFiniteTGLMakieExt = "GLMakie"
 
 [compat]
+GeometryBasics = "0.5.13"
 JLD2 = "0.6.8"
 LinearAlgebra = "1.11.0"
 Serialization = "1.11.0"

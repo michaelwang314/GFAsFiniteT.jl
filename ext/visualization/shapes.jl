@@ -26,7 +26,24 @@ end
 
 struct PolyhedronShape <: AbstractShape
     vertices::Vector{SVector{3, Float64}}
-    faces::Vector{NTuple{3, Int64}}
+    faces::Vector{Vector{Int64}}
+end
+
+function PolyhedronShape(vertices::AbstractVector, faces::AbstractVector)
+    vertices = SVector{3, Float64}.(vertices)
+    faces = Vector{Int64}.(faces)
+
+    return PolyhedronShape(vertices, faces)
+end
+
+function PolyhedronShape(vertices::AbstractVector, faces::AbstractVector, axes)
+    e1 = SVector{3, Float64}(axes[1])
+    e2 = SVector{3, Float64}(axes[2])
+    e3 = SVector{3, Float64}(axes[3])
+
+    vertices = [SVector(dot(vertex, e1), dot(vertex, e2), dot(vertex, e3)) for vertex in vertices]
+
+    return PolyhedronShape(vertices, faces)
 end
 
 function shape_entries(types::AbstractVector{Symbol}, shape::AbstractShape; kwargs...)

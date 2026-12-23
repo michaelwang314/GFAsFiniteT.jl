@@ -3,6 +3,7 @@ module GFAsFiniteTGLMakieExt
     using StaticArrays
     using LinearAlgebra
     using GLMakie
+    using GeometryBasics
 
     export render!
 
