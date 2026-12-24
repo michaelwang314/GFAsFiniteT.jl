@@ -1,88 +1,112 @@
-abstract type Integrator end
+abstract type AbstractIntegrator{dim} end
 
 ###########################################################################################################################################
 # 
 ###########################################################################################################################################
 
-struct Brownian <: Integrator
-    bodies::Vector{<:Body}
-
-    dt::Float64
+struct Brownian{dim, BodyType <: AbstractBody{dim}} <: AbstractIntegrator{dim}
+    bodies::Vector{BodyType}
+   
     kT::Float64
+    dt::Float64
 
-    box::SVector{3, Float64}
+    box::SVector{dim, Float64}
 
     multithreaded::Bool
 end
-Brownian(bodies::Vector{<:Body}, dt::Float64, kT::Float64, box::Vector{Float64}; multithreaded::Bool = false) = Brownian(bodies, dt, kT, box, multithreaded)
 
-function update_bodies!(integrator::Brownian)
-    @use_threads integrator.multithreaded for body in integrator.bodies
-        update_body!(body, integrator.dt, integrator.kT, integrator.box)
+function Brownian(bodies::Vector{BodyType}, kT::Float64, dt::Float64, box::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}}; multithreaded::Bool = false) where {dim, BodyType <: AbstractBody{dim}}
+    if length(box) != dim
+        throw(DimensionMismatch("box dimension $(length(box)) does not match body dimension $dim"))
+    end
+    box = SVector{dim, Float64}(box)
+
+    return Brownian{dim, BodyType}(bodies, kT, dt, box, multithreaded)
+end
+
+function update_bodies!(brownian::Brownian)
+    @use_threads brownian.multithreaded for body in brownian.bodies
+        update_body!(body, brownian.kT, brownian.dt, brownian.box)
     end
 end
 
-function update_body!(body::RigidBody, dt::Float64, kT::Float64, box::SVector{3, Float64})
-    fx_total, fy_total, fz_total = 0.0, 0.0, 0.0
-    τx_total, τy_total, τz_total = 0.0, 0.0, 0.0
-    for particle in body.particles
-        amp = sqrt(2 * kT * particle.γ / dt)
-        fx_total += (fx = particle.force[1] + amp * randn())
-        fy_total += (fy = particle.force[2] + amp * randn())
-        fz_total += (fz = particle.force[3] + amp * randn())
+function update_body!(particle::Particle{dim}, kT::Float64, dt::Float64, box::SVector{dim, Float64}) where dim
+    dt_γ = dt / particle.γ
+    noise_amplitude = sqrt(2 * kT * dt_γ)
 
-        rx, ry, rz = particle.position[1] - body.centroid[1], particle.position[2] - body.centroid[2], particle.position[3] - body.centroid[3]
-        τx_total += ry * fz - fy * rz 
-        τy_total -= rx * fz - fx * rz
-        τz_total += rx * fy - fx * ry
+    Δr = dt_γ .* SVector{dim, Float64}(particle.force) .+ noise_amplitude .* randn(SVector{dim, Float64})
+    translate_body!(particle, Δr)
+    wrap!(particle.position, box)
+
+    fill!(particle.force, 0.0)
+end
+
+function update_body!(rigid_body::RigidBody{2}, kT::Float64, dt::Float64, box::SVector{2, Float64})
+    f_total = zero(SVector{2, Float64})
+    τ_total = 0.0
+    centroid = SVector{2, Float64}(rigid_body.centroid)
+
+    for particle in rigid_body.particles
+        f = SVector{2, Float64}(particle.force)
+        r = SVector{2, Float64}(particle.position) - centroid
+
+        f_total += f
+        τ_total += r[1] * f[2] - r[2] * f[1]
 
         fill!(particle.force, 0.0)
     end
-    τ1_scaled = (τx_total * body.axes[1][1] + τy_total * body.axes[1][2] + τz_total * body.axes[1][3]) / body.moments[1]
-    τ2_scaled = (τx_total * body.axes[2][1] + τy_total * body.axes[2][2] + τz_total * body.axes[2][3]) / body.moments[2]
-    τ3_scaled = (τx_total * body.axes[3][1] + τy_total * body.axes[3][2] + τz_total * body.axes[3][3]) / body.moments[3]
-    ωx = τ1_scaled * body.axes[1][1] + τ2_scaled * body.axes[2][1] + τ3_scaled * body.axes[3][1]
-    ωy = τ1_scaled * body.axes[1][2] + τ2_scaled * body.axes[2][2] + τ3_scaled * body.axes[3][2]
-    ωz = τ1_scaled * body.axes[1][3] + τ2_scaled * body.axes[2][3] + τ3_scaled * body.axes[3][3]
-    ω = sqrt(ωx^2 + ωy^2 + ωz^2)
 
-    dt_scaled = dt / body.γ_trans
-    translate!(body, dt_scaled * fx_total, dt_scaled * fy_total, dt_scaled * fz_total)
-    if ω > 0.0
-        rotate!(body, ωx / ω, ωy / ω, ωz / ω, dt * ω)
-    end
+    dt_trans = dt / rigid_body.γ_trans
+    Δr = dt_trans * f_total + sqrt(2 * kT * dt_trans) * SVector(randn(), randn())
 
-    Δx, Δy, Δz = 0.0, 0.0, 0.0
-    if !(0.0 <= body.centroid[1] < box[1])
-        Δx = mod(body.centroid[1], box[1]) - body.centroid[1]
-    end
-    if !(0.0 <= body.centroid[2] < box[2])
-        Δy = mod(body.centroid[2], box[2]) - body.centroid[2]
-    end
-    if !(0.0 <= body.centroid[3] < box[3])
-        Δz = mod(body.centroid[3], box[3]) - body.centroid[3]
-    end
-    if Δx != 0.0 || Δy != 0.0 || Δz != 0.0
-        translate!(body, Δx, Δy, Δz)
+    dt_rot = dt * rigid_body.μ_rot[3]
+    Δθ = dt_rot * τ_total + sqrt(2 * kT * dt_rot) * randn()
+
+    translate_body!(rigid_body, Δr)
+    rotate_body!(rigid_body, Δθ)
+
+    centroid = SVector{2, Float64}(rigid_body.centroid)
+    Δwrap = wrap.(centroid, box) - centroid
+    if !iszero(Δwrap)
+        translate_body!(rigid_body, Δwrap)
     end
 end
 
-function update_body!(body::Particle, dt::Float64, kT::Float64, box::SVector{3, Float64})
-    amp = sqrt(2 * kT * dt / body.γ)
-    dt_scaled = dt / body.γ
-    body.position[1] += dt_scaled * body.force[1] + amp * randn()
-    body.position[2] += dt_scaled * body.force[2] + amp * randn()
-    body.position[3] += dt_scaled * body.force[3] + amp * randn()
 
-    fill!(body.force, 0.0)
+function update_body!(rigid_body::RigidBody{3}, kT::Float64, dt::Float64, box::SVector{3, Float64})
+    f_total = zero(SVector{3, Float64})
+    τ_total = zero(SVector{3, Float64})
+    centroid = SVector{3, Float64}(rigid_body.centroid)
 
-    if !(0.0 <= body.position[1] < box[1])
-        body.position[1] = mod(body.position[1], box[1])
+    for particle in rigid_body.particles
+        f = SVector{3, Float64}(particle.force)
+        r = SVector{3, Float64}(particle.position) - centroid
+
+        f_total += f
+        τ_total += cross(r, f)
+
+        fill!(particle.force, 0.0)
     end
-    if !(0.0 <= body.position[2] < box[2])
-        body.position[2] = mod(body.position[2], box[2])
+
+    dt_trans = dt / rigid_body.γ_trans
+    Δr = dt_trans * f_total + sqrt(2 * kT * dt_trans) * SVector(randn(), randn(), randn())
+
+    Δθ = zero(SVector{3, Float64})
+    for i in 1 : 3
+        axis = SVector{3, Float64}(rigid_body.axes[i])
+        dt_rot = dt * rigid_body.μ_rot[i]
+        Δθ += (dt_rot * dot(τ_total, axis) + sqrt(2 * kT * dt_rot) * randn()) * axis
     end
-    if !(0.0 <= body.position[3] < box[3])
-        body.position[3] = mod(body.position[3], box[3])
+    θ = norm(Δθ)
+
+    translate_body!(rigid_body, Δr)
+    if θ > 0.0
+        rotate_body!(rigid_body, Δθ / θ, θ)
+    end
+
+    centroid = SVector{3, Float64}(rigid_body.centroid)
+    Δwrap = wrap.(centroid, box) - centroid
+    if !iszero(Δwrap)
+        translate_body!(rigid_body, Δwrap)
     end
 end

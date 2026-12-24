@@ -1,207 +1,199 @@
-abstract type Body end
+abstract type AbstractBody{dim} end
 
 ###########################################################################################################################################
 # Particle
 ###########################################################################################################################################
-
-mutable struct Particle <: Body
-    position::MVector{3, Float64}
-    force::MVector{3, Float64}
+mutable struct Particle{dim} <: AbstractBody{dim}
+    position::MVector{dim, Float64}
+    force::MVector{dim, Float64}
 
     γ::Float64
-
-    id::Symbol
-    body_id::Symbol
+    type::Symbol
+    body_id::Union{Symbol, Nothing}
 end
-Particle(position::Vector{Float64}, γ::Float64, id::Symbol) = Particle(position, [0.0, 0.0, 0.0], γ, id, :none)
+
+function Particle(position::AbstractVector{Float64}, type::Symbol; γ::Float64 = 1.0)
+    dim = length(position)
+
+    return Particle{dim}(position, zeros(dim), γ, type, nothing)
+end
+
+@inline function translate_body!(body::Particle{dim}, Δr::SVector{dim, Float64}) where dim
+    body.position .+= Δr
+end
+
+function translate_body!(body::Particle{dim}, Δr::AbstractVector{<:Real}) where dim
+    translate_body!(body, SVector{dim, Float64}(Δr))
+end
 
 ###########################################################################################################################################
 # Rigid body
 ###########################################################################################################################################
-"""
-`RigidBody` is a rigid collection of `Particles`
+mutable struct RigidBody{dim} <: AbstractBody{dim}
+    particles::Vector{Particle{dim}}
+    centroid::MVector{dim, Float64}
 
-Requires a list of particles.  Centroid and moment of friction/inertia computed from particle positions. 
-"""
-mutable struct RigidBody <: Body
-    centroid::MVector{3, Float64}
-    particles::Vector{Particle}
-    
-    axes::MVector{3, MVector{3, Float64}}
-    moments::SVector{3, Float64}
     γ_trans::Float64
+    γ_rot::SVector{3, Float64}
+    μ_rot::SVector{3, Float64}
+    axes::SVector{3, MVector{3, Float64}}
 
-    id::Symbol
-
-    function RigidBody(centroid::Vector{Float64}, particles::Vector{Particle}, axes::Vector{Vector{Float64}}, moments::Vector{Float64}, γ_trans::Float64, id::Symbol)
-        for particle in particles
-            particle.body_id = id
-        end
-    
-        return new(centroid, particles, axes, moments, γ_trans, id)
-    end
+    type::Symbol
+    body_id::Symbol
 end
 
-function RigidBody(particles::Vector{Particle}, id::Symbol)
-    centroid = zeros(3)
-    γ_total = 0.0
-    I = zeros(3, 3)
+function RigidBody(particles::Vector{Particle{dim}}, type::Symbol; body_id::Symbol = gensym(:body)) where dim
+    centroid = zeros(dim)
+    γ_trans = 0.0
     for particle in particles
-        position = particle.position
-        γ = particle.γ
-        
-        centroid .+= position * γ
-        γ_total += γ
-        I .+= γ * ((dot(position, position) * diagm([1.0, 1.0, 1.0])) .- (position * transpose(position)))
+        γ_trans += particle.γ
+        centroid .+= particle.position * particle.γ
+        particle.body_id = body_id
     end
-    centroid ./= γ_total
+    centroid ./= γ_trans
 
-    moments, evecs = eigvals(I), eigvecs(I)
-    axes = [evecs[:, 1], evecs[:, 2], evecs[:, 3]]
+    moment_of_friction = zeros(dim, dim)
+    for particle in particles
+        position = particle.position - centroid
+        moment_of_friction .+= particle.γ * (dot(position, position) * I - position * transpose(position))
+    end
+    γ_rot, eigenvectors = eigen(Symmetric(moment_of_friction))
 
-    return RigidBody(centroid, particles, axes, moments, γ_total, id)
+    if dim == 2
+        γ_rot = SVector(γ_rot[1], γ_rot[2], sum(γ_rot))
+        axes = SVector(
+            MVector(eigenvectors[1, 1], eigenvectors[2, 1], 0.0),
+            MVector(eigenvectors[1, 2], eigenvectors[2, 2], 0.0),
+            MVector(0.0, 0.0, 1.0)
+        )
+    elseif dim == 3
+        γ_rot = SVector{3, Float64}(γ_rot)
+        axes = SVector(
+            MVector{3, Float64}(eigenvectors[:, 1]),
+            MVector{3, Float64}(eigenvectors[:, 2]),
+            MVector{3, Float64}(eigenvectors[:, 3])
+        )
+    else
+        throw(ArgumentError("Only 2D and 3D are supported for now"))
+    end
+    tolerance = 1e-12 * maximum(γ_rot)
+    μ_rot = map(γ -> γ > tolerance ? 1 / γ : 0.0, γ_rot)
+
+    return RigidBody{dim}(particles, centroid, γ_trans, γ_rot, μ_rot, axes, type, body_id)
 end
-RigidBody(particles::Vector{Particle}) = RigidBody(particles, :temp_id)
 
-"""
-    rotate!(body, axis_x, axis_y, axis_z, θ)
+function duplicate(body::RigidBody; body_id::Symbol = gensym(:body))
+    new_body = deepcopy(body)
+    set_body_id!(new_body; body_id = body_id)
 
-Rotate `body` about an axis `[axis_x, axis_y, axis_z]` around its centroid by an angle `θ`
-"""
-@inline function rotate!(body::RigidBody, axis_x::Float64, axis_y::Float64, axis_z::Float64, θ::Float64)
-    sin, cos = sincos(θ)
-    Rxx, Rxy, Rxz = cos + axis_x^2 * (1 - cos), axis_x * axis_y * (1 - cos) - axis_z * sin, axis_x * axis_z * (1 - cos) + axis_y * sin
-    Ryx, Ryy, Ryz = axis_y * axis_x * (1 - cos) + axis_z * sin, cos + axis_y^2 * (1 - cos), axis_y * axis_z * (1 - cos) - axis_x * sin
-    Rzx, Rzy, Rzz = axis_z * axis_x * (1 - cos) - axis_y * sin, axis_z * axis_y * (1 - cos) + axis_x * sin, cos + axis_z^2 * (1 - cos)
+    return new_body
+end
 
+function set_body_id!(body::RigidBody; body_id::Symbol = gensym(:body))
+    body.body_id = body_id
     for particle in body.particles
-        rx, ry, rz = particle.position[1] - body.centroid[1], particle.position[2] - body.centroid[2], particle.position[3] - body.centroid[3]
+        particle.body_id = body_id
+    end
+end
 
-        particle.position[1] = body.centroid[1] + Rxx * rx + Rxy * ry + Rxz * rz
-        particle.position[2] = body.centroid[2] + Ryx * rx + Ryy * ry + Ryz * rz
-        particle.position[3] = body.centroid[3] + Rzx * rx + Rzy * ry + Rzz * rz
+@inline function translate_body!(body::RigidBody{dim}, Δr::SVector{dim, Float64}) where dim
+    body.centroid .+= Δr
+    for particle in body.particles
+        translate_body!(particle, Δr)
+    end
+end
+
+function translate_body!(body::RigidBody{dim}, Δr::AbstractVector{<:Real}) where dim
+    translate_body!(body, SVector{dim, Float64}(Δr))
+end
+
+@inline function rotate_body!(body::RigidBody{2}, θ::Float64)
+    s, c = sincos(θ)
+
+    R = @SMatrix [
+        c -s
+        s  c
+    ]
+
+    centroid = SVector{2, Float64}(body.centroid)
+    for particle in body.particles
+        r = SVector{2, Float64}(particle.position) - centroid
+        particle.position .= centroid + R * r
+    end
+
+    for i in 1 : 2
+        axis = body.axes[i]
+        ax, ay, _ = axis
+        axis[1] = c * ax - s * ay
+        axis[2] = s * ax + c * ay
+    end
+end
+
+@inline function rotate_body!(body::RigidBody{3}, rotation_axis::SVector{3, Float64}, θ::Float64)
+    s, c = sincos(θ)
+    u = rotation_axis
+    ux, uy, uz = u
+
+    K = @SMatrix [
+         0.0  -uz    uy
+         uz    0.0  -ux
+        -uy    ux    0.0
+    ]
+    # Rodrigues' rotation formula
+    R = c * I + (1 - c) * (u * transpose(u)) + s * K
+
+    centroid = SVector{3, Float64}(body.centroid)
+    for particle in body.particles
+        r = SVector{3, Float64}(particle.position) - centroid
+        particle.position .= centroid + R * r
     end
 
     for axis in body.axes
-        axis[1], axis[2], axis[3] = begin
-            Rxx * axis[1] + Rxy * axis[2] + Rxz * axis[3], 
-            Ryx * axis[1] + Ryy * axis[2] + Ryz * axis[3], 
-            Rzx * axis[1] + Rzy * axis[2] + Rzz * axis[3]
-        end
+        axis .= R * SVector{3, Float64}(axis)
     end
 end
-rotate!(body::RigidBody, axis::Vector{Float64}, θ::Float64) = rotate!(body, axis[1], axis[2], axis[3], θ)
 
-"""
-    rotate!(body, origin_x, origin_y, origin_z, axis_x, axis_y, axis_z, θ)
-
-Rotate a `body` about an axis `[axis_x, axis_y, axis_z]` around an origin `[origin_x, origin_y, origin_z]` by an angle `θ` 
-"""
-function rotate!(body::RigidBody, origin_x::Float64, origin_y::Float64, origin_z::Float64, axis_x::Float64, axis_y::Float64, axis_z::Float64, θ::Float64)
-    sin, cos = sincos(θ)
-    Rxx, Rxy, Rxz = cos + axis_x^2 * (1 - cos), axis_x * axis_y * (1 - cos) - axis_z * sin, axis_x * axis_z * (1 - cos) + axis_y * sin
-    Ryx, Ryy, Ryz = axis_y * axis_x * (1 - cos) + axis_z * sin, cos + axis_y^2 * (1 - cos), axis_y * axis_z * (1 - cos) - axis_x * sin
-    Rzx, Rzy, Rzz = axis_z * axis_x * (1 - cos) - axis_y * sin, axis_z * axis_y * (1 - cos) + axis_x * sin, cos + axis_z^2 * (1 - cos)
-
-    rx, ry, rz = body.centroid[1] - origin_x, body.centroid[2] - origin_y, body.centroid[3] - origin_z
-
-    body.centroid[1] = origin_x + Rxx * rx + Rxy * ry + Rxz * rz
-    body.centroid[2] = origin_y + Ryx * rx + Ryy * ry + Ryz * rz
-    body.centroid[3] = origin_z + Rzx * rx + Rzy * ry + Rzz * rz
-
-    for particle in body.particles
-        rx, ry, rz = particle.position[1] - origin_x, particle.position[2] - origin_y, particle.position[3] - origin_z
-
-        particle.position[1] = origin_x + Rxx * rx + Rxy * ry + Rxz * rz
-        particle.position[2] = origin_y + Ryx * rx + Ryy * ry + Ryz * rz
-        particle.position[3] = origin_z + Rzx * rx + Rzy * ry + Rzz * rz
-    end
-
-    for axis in body.axes
-        axis[1], axis[2], axis[3] = begin
-            Rxx * axis[1] + Rxy * axis[2] + Rxz * axis[3], 
-            Ryx * axis[1] + Ryy * axis[2] + Ryz * axis[3], 
-            Rzx * axis[1] + Rzy * axis[2] + Rzz * axis[3]
-        end
-    end
+function rotate_body!(body::RigidBody{3}, rotation_axis::AbstractVector{<:Real}, θ::Float64)
+    rotate_body!(body, SVector{3, Float64}(rotation_axis), θ)
 end
-rotate!(body::RigidBody, origin::Vector{Float64}, axis::Vector{Float64}, θ) = rotate!(body, origin[1], origin[2], origin[3], axis[1], axis[2], axis[3], θ)
 
-"""
-    rotate!(bodies, ...)
+@inline function same_rigid_body(p1::Particle, p2::Particle)
+    return p1.body_id !== nothing && p1.body_id === p2.body_id
+end
 
-Rotate multiple bodies collectively
-"""
-function rotate!(bodies::Vector{RigidBody}, origin_x::Float64, origin_y::Float64, origin_z::Float64, axis_x::Float64, axis_y::Float64, axis_z::Float64, θ::Float64)
+# Get all particles from a single body
+get_particles(body::Particle) = [body]
+get_particles(body::RigidBody) = body.particles
+
+# Get all particles from a collection of bodies
+function get_particles(bodies::AbstractVector{<:AbstractBody{dim}}) where dim
+    particles = Particle{dim}[]
+
     for body in bodies
-        rotate!(body, origin_x, origin_y, origin_z, axis_x, axis_y, axis_z, θ)
+        append!(particles, get_particles(body))
     end
-end
-rotate!(bodies::Vector{RigidBody}, origin::Vector{Float64}, axis::Vector{Float64}, θ) = rotate!(bodies, origin[1], origin[2], origin[3], axis[1], axis[2], axis[3], θ)
 
-"""
-    translate!(body, Δx, Δy, Δz)
-
-Translate a `body` by `[Δx, Δy, Δz]`
-"""
-@inline function translate!(body::RigidBody, Δx::Float64, Δy::Float64, Δz::Float64)
-    body.centroid[1] += Δx
-    body.centroid[2] += Δy
-    body.centroid[3] += Δz
-
-    for particle in body.particles
-        particle.position[1] += Δx
-        particle.position[2] += Δy
-        particle.position[3] += Δz
-    end
-end
-translate!(body::RigidBody, Δr::Vector{Float64}) = translate!(body, Δr[1], Δr[2], Δr[3])
-
-"""
-    translate!(bodies, ...)
-
-Translate multiple bodies collectively
-"""
-function translate!(bodies::Vector{RigidBody}, Δx::Float64, Δy::Float64, Δz::Float64)
-    for body in bodies
-        translate!(body, Δx, Δy, Δz)
-    end
-end
-translate!(bodies::Vector{RigidBody}, Δr::Vector{Float64}) = translate!(bodies, Δr[1], Δr[2], Δr[3])
-
-###########################################################################################################################################
-# Additional functions
-###########################################################################################################################################
-"""
-    set_body_ids!(body, id)
-
-Set `id` of `body` as well as `body_id` of constituent particles
-"""
-function set_body_ids!(body::RigidBody, id::Symbol)
-    body.id = id
-    for particle in body.particles
-        particle.body_id = id
-    end
-end
-
-function get_particle_list(bodies::Vector{<:Body})
-    particles = Vector{Particle}()
-    for body in bodies
-        if hasfield(typeof(body), :particles)
-            append!(particles, body.particles)
-        else
-            push!(particles, body)
-        end
-    end
     return particles
 end
 
-function get_particles_with_ids(particles::Vector{Particle}, ids::Vector{Symbol})
-    subset = Vector{Particle}()
-    for particle in particles
-        if particle.id in ids
-            push!(subset, particle)
-        end
+# Filter particles by one or more types
+function get_particles(body_or_bodies, type::Symbol)
+    return filter(p -> p.type == type, get_particles(body_or_bodies))
+end
+
+function get_particles(body_or_bodies, types::AbstractVector{Symbol})
+    return filter(p -> p.type in types, get_particles(body_or_bodies))
+end
+
+# Get exactly one matching particle
+function get_particle(body::AbstractBody, type::Symbol)
+    particles = get_particles(body, type)
+
+    if isempty(particles)
+        throw(ArgumentError("No particle of type $type found"))
+    elseif length(particles) > 1
+        throw(ArgumentError("Multiple particles of type $type found"))
     end
-    return subset
+
+    return only(particles)
 end

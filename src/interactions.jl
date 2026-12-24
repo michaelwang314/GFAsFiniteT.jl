@@ -1,209 +1,244 @@
-abstract type Interaction end
+abstract type AbstractInteraction{dim} end
 
 ###########################################################################################################################################
-# 
+# Lennard-Jones
 ###########################################################################################################################################
+struct LennardJonesParameters
+    ϵ::Float64
+    σ::Float64
+    r_cut::Float64
+end
 
-mutable struct LennardJones <: Interaction
-    ϵ::Dict{Tuple{Symbol, Symbol}, Float64}
-    σ::Dict{Tuple{Symbol, Symbol}, Float64}
-    r_cut::Dict{Tuple{Symbol, Symbol}, Float64}
+struct LennardJones{dim, NeighborListType <: AbstractNeighborList{dim}} <: AbstractInteraction{dim}
+    parameters::Dict{Tuple{Symbol, Symbol}, LennardJonesParameters}
 
-    neighbor_list::LinkedCellList
-    interaction_matrix::DefaultDict{Tuple{Symbol, Symbol}, Bool, Bool}
-    box::SVector{3, Float64}
+    neighbor_list::NeighborListType
 
     multithreaded::Bool
 end
 
-function LennardJones(params::Vector{Tuple{Symbol, Symbol, Dict{Symbol, Float64}}}, neighbor_list::LinkedCellList, 
-                      interaction_matrix::DefaultDict{Tuple{Symbol, Symbol}, Bool, Bool}, box::Vector{Float64}; multithreaded::Bool = false)
-    ϵ = Dict{Tuple{Symbol, Symbol}, Float64}()
-    σ = Dict{Tuple{Symbol, Symbol}, Float64}()
-    r_cut = Dict{Tuple{Symbol, Symbol}, Float64}()
-    for (id1, id2, vals) in params
-        ϵ[id1, id2] = ϵ[id2, id1] = vals[:ϵ]
-        σ[id1, id2] = σ[id2, id1] = vals[:σ]
-        r_cut[id1, id2] = r_cut[id2, id1] = vals[:r_cut]
+function LennardJones(parameters::Vector{Tuple{Symbol, Symbol, LennardJonesParameters}}, neighbor_list::NeighborListType; multithreaded::Bool = false) where {dim, NeighborListType <: AbstractNeighborList{dim}}
+    symmetrized_parameters = Dict{Tuple{Symbol, Symbol}, LennardJonesParameters}()
+    for (type1, type2, params) in parameters
+        symmetrized_parameters[type1, type2] = symmetrized_parameters[type2, type1] = params
     end
 
-    return LennardJones(ϵ, σ, r_cut, neighbor_list, interaction_matrix, box, multithreaded)
-end
-function LennardJones(params::Vector{Tuple{Symbol, Symbol, Dict{Symbol, Float64}}}, neighbor_list::LinkedCellList, 
-                      box::Vector{Float64}; multithreaded::Bool = false)
-    pair_ids = Vector{Tuple{Symbol, Symbol}}()
-    for (id1, id2, _) in params
-        push!(pair_ids, (id1, id2))
-    end
-
-    return LennardJones(params, neighbor_list, create_interaction_matrix(pair_ids), box; multithreaded = multithreaded)
+    return LennardJones{dim, NeighborListType}(symmetrized_parameters, neighbor_list, multithreaded)
 end
 
-function compute_forces!(lj::LennardJones)
-    @inbounds @use_threads lj.multithreaded for particle in lj.neighbor_list.particles
-        x, y, z = particle.position
-        i = floor(Int64, mod(x, lj.box[1]) / lj.neighbor_list.cell_sizes[1])
-        j = floor(Int64, mod(y, lj.box[2]) / lj.neighbor_list.cell_sizes[2])
-        k = floor(Int64, mod(z, lj.box[3]) / lj.neighbor_list.cell_sizes[3])
+function compute_forces!(lennard_jones::LennardJones{dim, CellList{dim}}) where dim
+    neighbor_list = lennard_jones.neighbor_list
+    particles = neighbor_list.particles
+    box = neighbor_list.box
+    cell_sizes = neighbor_list.cell_sizes
+    cell_counts = neighbor_list.cell_counts
+    start_index = neighbor_list.start_index
+    next_index = neighbor_list.next_index
+    parameters = lennard_jones.parameters
 
-        for Δi = -1 : 1, Δj = -1 : 1, Δk = -1 : 1
-            iΔi = mod(i + Δi, lj.neighbor_list.cell_counts[1]) + 1
-            jΔj = mod(j + Δj, lj.neighbor_list.cell_counts[2]) + 1
-            kΔk = mod(k + Δk, lj.neighbor_list.cell_counts[3]) + 1
+    cell_offsets = CartesianIndices(ntuple(_ -> -1 : 1, dim))
 
-            index = lj.neighbor_list.start_index[iΔi, jΔj, kΔk]
+    @use_threads lennard_jones.multithreaded for particle in particles
+        position = SVector{dim, Float64}(particle.position)
+        cell = floor.(Int64, wrap.(position, box) ./ cell_sizes)
+        force = zero(SVector{dim, Float64})
+
+        for offset in cell_offsets
+            offset_cell_indices = wrap.(cell + SVector{dim, Int64}(Tuple(offset)), cell_counts) .+ 1
+            index = start_index[offset_cell_indices...]
             while index > 0
-                neighbor = lj.neighbor_list.particles[index]
-                if lj.interaction_matrix[particle.id, neighbor.id] && (particle.body_id == :none || neighbor.body_id == :none || particle.body_id != neighbor.body_id)
-                    Δx, Δy, Δz = correct_for_periodicity(x - neighbor.position[1], y - neighbor.position[2], z - neighbor.position[3], lj.box)
-                    
-                    Δr² = Δx^2 + Δy^2 + Δz^2
-                    if 0.0 < Δr² < lj.r_cut[particle.id, neighbor.id]^2
-                        val = (lj.σ[particle.id, neighbor.id]^2 / Δr²)^3
-                        coef = lj.ϵ[particle.id, neighbor.id] * (48.0 * val - 24.0) * val / Δr²
+                neighbor = particles[index]
+                if particle !== neighbor && !same_rigid_body(particle, neighbor)
+                    params = get(parameters, (particle.type, neighbor.type), nothing)
+                    if params !== nothing
+                        Δr = wrap_displacement.(position - SVector{dim, Float64}(neighbor.position), box)
+                        Δr² = dot(Δr, Δr)
+                        if 0.0 < Δr² < params.r_cut^2
+                            val = (params.σ^2 / Δr²)^3
+                            coef = params.ϵ * (48.0 * val - 24.0) * val / Δr²
 
-                        particle.force[1] += coef * Δx
-                        particle.force[2] += coef * Δy
-                        particle.force[3] += coef * Δz
+                            force += coef * Δr
+                        end
                     end
                 end
-                index = lj.neighbor_list.next_index[index]
+                index = next_index[index]
             end
         end
+        particle.force .+= force
+    end
+end
+
+function compute_forces!(lennard_jones::LennardJones{dim, FixedBondList{dim}}) where dim
+    bond_list = lennard_jones.neighbor_list
+    box = bond_list.box
+    parameters = lennard_jones.parameters
+
+    @use_threads lennard_jones.multithreaded for (particle, neighbors) in bond_list.bonds
+        position = SVector{dim, Float64}(particle.position)
+        force = zero(SVector{dim, Float64})
+        for neighbor in neighbors
+            params = parameters[particle.type, neighbor.type]
+            Δr = wrap_displacement.(position - SVector{dim, Float64}(neighbor.position), box)
+            Δr² = dot(Δr, Δr)
+            if 0.0 < Δr² < params.r_cut^2
+                val = (params.σ^2 / Δr²)^3
+                coef = params.ϵ * (48.0 * val - 24.0) * val / Δr²
+
+                force += coef * Δr
+            end
+        end
+        particle.force .+= force
     end
 end
 
 ###########################################################################################################################################
-# 
+# Morse
 ###########################################################################################################################################
+struct MorseParameters
+    D0::Float64
+    α::Float64
+    r0::Float64
+    r_cut::Float64
+end
 
-mutable struct Morse <: Interaction
-    D0::Dict{Tuple{Symbol, Symbol}, Float64}
-    α::Dict{Tuple{Symbol, Symbol}, Float64}
-    r0::Dict{Tuple{Symbol, Symbol}, Float64}
-    r_cut::Dict{Tuple{Symbol, Symbol}, Float64}
+struct Morse{dim, NeighborListType <: AbstractNeighborList{dim}} <: AbstractInteraction{dim}
+    parameters::Dict{Tuple{Symbol, Symbol}, MorseParameters}
 
-    neighbor_list::LinkedCellList
-    interaction_matrix::DefaultDict{Tuple{Symbol, Symbol}, Bool, Bool}
-    box::SVector{3, Float64}
+    neighbor_list::NeighborListType
 
     multithreaded::Bool
 end
 
-function Morse(params::Vector{Tuple{Symbol, Symbol, Dict{Symbol, Float64}}}, neighbor_list::LinkedCellList, 
-               interaction_matrix::DefaultDict{Tuple{Symbol, Symbol}, Bool, Bool}, box::Vector{Float64}; multithreaded::Bool = false)
-    D0 = Dict{Tuple{Symbol, Symbol}, Float64}()
-    α = Dict{Tuple{Symbol, Symbol}, Float64}()
-    r0 = Dict{Tuple{Symbol, Symbol}, Float64}()
-    r_cut = Dict{Tuple{Symbol, Symbol}, Float64}()
-    for (id1, id2, vals) in params
-        D0[id1, id2] = D0[id2, id1] = vals[:D0]
-        α[id1, id2] = α[id2, id1] = vals[:α]
-        r0[id1, id2] = r0[id2, id1] = vals[:r0]
-        r_cut[id1, id2] = r_cut[id2, id1] = vals[:r_cut]
+function Morse(parameters::Vector{Tuple{Symbol, Symbol, MorseParameters}}, neighbor_list::NeighborListType; multithreaded::Bool = false) where {dim, NeighborListType <: AbstractNeighborList{dim}}
+    symmetrized_parameters = Dict{Tuple{Symbol, Symbol}, MorseParameters}()
+    for (type1, type2, params) in parameters
+        symmetrized_parameters[type1, type2] = symmetrized_parameters[type2, type1] = params
     end
 
-    return Morse(D0, α, r0, r_cut, neighbor_list, interaction_matrix, box, multithreaded)
-end
-function Morse(params::Vector{Tuple{Symbol, Symbol, Dict{Symbol, Float64}}}, neighbor_list::LinkedCellList, 
-               box::Vector{Float64}; multithreaded::Bool = false)
-    pair_ids = Vector{Tuple{Symbol, Symbol}}()
-    for (id1, id2, _) in params
-        push!(pair_ids, (id1, id2))
-    end
-
-    return Morse(params, neighbor_list, create_interaction_matrix(pair_ids), box; multithreaded = multithreaded)
+    return Morse{dim, NeighborListType}(symmetrized_parameters, neighbor_list, multithreaded)
 end
 
-function compute_forces!(m::Morse)
-    @inbounds @use_threads m.multithreaded for particle in m.neighbor_list.particles
-        x, y, z = particle.position
-        i = floor(Int64, mod(x, m.box[1]) / m.neighbor_list.cell_sizes[1])
-        j = floor(Int64, mod(y, m.box[2]) / m.neighbor_list.cell_sizes[2])
-        k = floor(Int64, mod(z, m.box[3]) / m.neighbor_list.cell_sizes[3])
+function compute_forces!(morse::Morse{dim, CellList{dim}}) where dim
+    neighbor_list = morse.neighbor_list
+    particles = neighbor_list.particles
+    box = neighbor_list.box
+    cell_sizes = neighbor_list.cell_sizes
+    cell_counts = neighbor_list.cell_counts
+    start_index = neighbor_list.start_index
+    next_index = neighbor_list.next_index
+    parameters = morse.parameters
 
-        for Δi = -1 : 1, Δj = -1 : 1, Δk = -1 : 1
-            iΔi = mod(i + Δi, m.neighbor_list.cell_counts[1]) + 1
-            jΔj = mod(j + Δj, m.neighbor_list.cell_counts[2]) + 1
-            kΔk = mod(k + Δk, m.neighbor_list.cell_counts[3]) + 1
+    cell_offsets = CartesianIndices(ntuple(_ -> -1 : 1, dim))
 
-            index = m.neighbor_list.start_index[iΔi, jΔj, kΔk]
+    @use_threads morse.multithreaded for particle in particles
+        position = SVector{dim, Float64}(particle.position)
+        cell = floor.(Int64, wrap.(position, box) ./ cell_sizes)
+        force = zero(SVector{dim, Float64})
+
+        for offset in cell_offsets
+            cell_indices = wrap.(cell + SVector{dim, Int64}(Tuple(offset)), cell_counts) .+ 1
+            index = start_index[cell_indices...]
             while index > 0
-                neighbor = m.neighbor_list.particles[index]
-                if m.interaction_matrix[particle.id, neighbor.id] && (particle.body_id == :none || neighbor.body_id == :none || particle.body_id != neighbor.body_id)
-                    Δx, Δy, Δz = correct_for_periodicity(x - neighbor.position[1], y - neighbor.position[2], z - neighbor.position[3], m.box)
-                    
-                    Δr² = Δx^2 + Δy^2 + Δz^2
-                    if 0.0 < Δr² < m.r_cut[particle.id, neighbor.id]^2
-                        Δr = sqrt(Δr²)
-                        val = exp(-m.α[particle.id, neighbor.id] * (Δr - m.r0[particle.id, neighbor.id]))
-                        coef = 2 * m.α[particle.id, neighbor.id] * m.D0[particle.id, neighbor.id] * val * (val - 1.0) / Δr
+                neighbor = particles[index]
+                if particle !== neighbor && !same_rigid_body(particle, neighbor)
+                    params = get(parameters, (particle.type, neighbor.type), nothing)
+                    if params !== nothing
+                        Δr = wrap_displacement.(position - SVector{dim, Float64}(neighbor.position), box)
+                        Δr² = dot(Δr, Δr)
+                        if 0.0 < Δr² < params.r_cut^2
+                            r = sqrt(Δr²)
+                            val = exp(-params.α * (r - params.r0))
+                            coef = 2 * params.α * params.D0 * val * (val - 1.0) / r
 
-                        particle.force[1] += coef * Δx
-                        particle.force[2] += coef * Δy
-                        particle.force[3] += coef * Δz
+                            force += coef * Δr
+                        end
                     end
                 end
-                index = m.neighbor_list.next_index[index]
+                index = next_index[index]
             end
         end
+        particle.force .+= force
+    end
+end
+
+function compute_forces!(morse::Morse{dim, FixedBondList{dim}}) where dim
+    bond_list = morse.neighbor_list
+    box = bond_list.box
+    parameters = morse.parameters
+
+    @use_threads morse.multithreaded for (particle, neighbors) in bond_list.bonds
+        position = SVector{dim, Float64}(particle.position)
+        force = zero(SVector{dim, Float64})
+        for neighbor in neighbors
+            params = parameters[particle.type, neighbor.type]
+            Δr = wrap_displacement.(position - SVector{dim, Float64}(neighbor.position), box)
+            Δr² = dot(Δr, Δr)
+            if 0.0 < Δr² < params.r_cut^2
+                r = sqrt(Δr²)
+                val = exp(-params.α * (r - params.r0))
+                coef = 2 * params.α * params.D0 * val * (val - 1.0) / r
+
+                force += coef * Δr
+            end
+        end
+        particle.force .+= force
     end
 end
 
 ###########################################################################################################################################
-# 
+# Harmonic Bond
 ###########################################################################################################################################
-
-mutable struct HarmonicBond <: Interaction
+struct HarmonicBondParameters
     k::Float64
     r0::Float64
+end
 
-    bond_list::BondList
-    box::SVector{3, Float64}
+struct HarmonicBond{dim} <: AbstractInteraction{dim}
+    parameters::Dict{Tuple{Symbol, Symbol}, HarmonicBondParameters}
+
+    bond_list::FixedBondList{dim}
 
     multithreaded::Bool
 end
-HarmonicBond(k::Float64, r0::Float64, bond_list::BondList, box::Vector{Float64}; multithreaded::Bool = false) = HarmonicBond(k, r0, bond_list, box, multithreaded)
 
-function compute_forces!(hb::HarmonicBond)
-    @inbounds @use_threads hb.multithreaded for (particle, neighbors) in hb.bond_list.bonds
+function HarmonicBond(parameters::Vector{Tuple{Symbol, Symbol, HarmonicBondParameters}}, bond_list::FixedBondList{dim}; multithreaded::Bool = false) where dim
+    symmetrized_parameters = Dict{Tuple{Symbol, Symbol}, HarmonicBondParameters}()
+    for (type1, type2, params) in parameters
+        symmetrized_parameters[type1, type2] = symmetrized_parameters[type2, type1] = params
+    end
+
+    for (particle, neighbors) in bond_list.bonds
         for neighbor in neighbors
-            Δx, Δy, Δz = correct_for_periodicity(particle.position[1] - neighbor.position[1], particle.position[2] - neighbor.position[2], particle.position[3] - neighbor.position[3], hb.box)
-            coef = -hb.k * (hb.r0 == 0.0 ? 1.0 : 1.0 - hb.r0 / sqrt(Δx^2 + Δy^2 + Δz^2))
-            
-            particle.force[1] += coef * Δx
-            particle.force[2] += coef * Δy
-            particle.force[3] += coef * Δz
+            if !haskey(symmetrized_parameters, (particle.type, neighbor.type))
+                throw(ArgumentError("Missing harmonic bond parameters for $(particle.type) and $(neighbor.type)"))
+            end
         end
     end
+
+    return HarmonicBond{dim}(symmetrized_parameters, bond_list, multithreaded)
 end
 
-###########################################################################################################################################
-# Additional functions
-###########################################################################################################################################
+function compute_forces!(harmonic_bond::HarmonicBond{dim}) where dim
+    bond_list = harmonic_bond.bond_list
+    box = bond_list.box
+    parameters = harmonic_bond.parameters
 
-@inline function correct_for_periodicity(Δx::Float64, Δy::Float64, Δz::Float64, box::SVector{3, Float64})
-    L = 0.5 * box[1]
-    if Δx > L || Δx < -L
-        Δx -= sign(Δx) * box[1]
-    end
-    L = 0.5 * box[2]
-    if Δy > L || Δy < -L
-        Δy -= sign(Δy) * box[2]
-    end
-    L = 0.5 * box[3]
-    if Δz > L || Δz < -L
-        Δz -= sign(Δz) * box[3]
-    end
+    @use_threads harmonic_bond.multithreaded for (particle, neighbors) in bond_list.bonds
+        position = SVector{dim, Float64}(particle.position)
+        force = zero(SVector{dim, Float64})
+        for neighbor in neighbors
+            params = parameters[particle.type, neighbor.type]
+            Δr = wrap_displacement.(position - SVector{dim, Float64}(neighbor.position), box)
 
-    return Δx, Δy, Δz
-end
-
-function create_interaction_matrix(pairs::Vector{Tuple{Symbol, Symbol}})
-    interaction_matrix = DefaultDict{Tuple{Symbol, Symbol}, Bool}(false)
-    for (id1, id2) in pairs
-        interaction_matrix[(id1, id2)] = interaction_matrix[(id2, id1)] = true
+            if params.r0 == 0
+                force -= params.k * Δr
+            else
+                Δr² = dot(Δr, Δr)
+                if Δr² > 0.0
+                    force -= params.k * (1 - params.r0 / sqrt(Δr²)) * Δr
+                end
+            end
+        end
+        particle.force .+= force
     end
-
-    return interaction_matrix
 end

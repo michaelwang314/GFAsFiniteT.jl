@@ -1,172 +1,202 @@
-struct System
-    bodies::Vector{<:Body}
-    interactions::Vector{<:Interaction}
-    neighbor_lists::Vector{<:NeighborList}
-    external_forces::Vector{<:ExternalForce}
-    integrator::Integrator
-end
-System(bodies::Vector{<:Body}, interactions::Vector{<:Interaction}, neighbor_lists::Vector{<:NeighborList}, integrator::Integrator) = System(bodies, interactions, neighbor_lists, ExternalForce[], integrator)
+mutable struct SimulationClock
+    step::Int64
+    simulation_time::Float64
+    dt::Union{Nothing, Float64}
+    total_steps::Union{Nothing, Int64}
 
-mutable struct Trajectories
-    history::Vector{Vector{<:Body}}
+    wall_start_time::Union{Nothing, Float64}
+    run_start_step::Union{Nothing, Int64}
+    last_reported_time::Union{Nothing, Float64}
+    last_reported_step::Union{Nothing, Int64}
+end
+
+function SimulationClock()
+    return SimulationClock(0, 0.0, nothing, nothing, nothing, nothing, nothing, nothing)
+end
+
+function report_progress!(clock::SimulationClock)
+    current_time = time()
+    interval_time = current_time - clock.last_reported_time
+    elapsed = current_time - clock.wall_start_time
+    completed = clock.step - clock.run_start_step
+    total = clock.total_steps - clock.run_start_step
+    rate = (clock.step - clock.last_reported_step) / interval_time
+    remaining = (clock.total_steps - clock.step) / rate
+
+    println(
+        hr_min_sec(elapsed), " | ",
+        completed, "/", total, " (", round(completed / total * 100, digits = 1), "%) | ",
+        round(rate, digits = 1), " steps/s | ",
+        hr_min_sec(remaining)
+    )
+
+    clock.last_reported_time = current_time
+    clock.last_reported_step = clock.step
+end
+
+mutable struct System{dim}
+    bodies::Vector{AbstractBody{dim}}
+    neighbor_lists::Vector{AbstractNeighborList{dim}}
+    interactions::Vector{AbstractInteraction{dim}}
+    external_forces::Vector{AbstractExternalForce{dim}}
+    integrators::Vector{AbstractIntegrator{dim}}
+
+    callbacks::Vector{Callback}
+
+    clock::SimulationClock
+
+    box::SVector{dim,Float64}
+end
+
+function System(box::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}})
+    dim = length(box)
+
+    return System{dim}(
+        AbstractBody{dim}[],
+        AbstractNeighborList{dim}[],
+        AbstractInteraction{dim}[],
+        AbstractExternalForce{dim}[],
+        AbstractIntegrator{dim}[],
+        Callback[],
+        SimulationClock(),
+        SVector{dim,Float64}(box),
+    )
+end
+
+function add_component!(system::System{dim}, body::AbstractBody{dim}) where dim
+    push!(system.bodies, body)
+end
+
+function add_component!(system::System{dim}, neighbor_list::AbstractNeighborList{dim}) where dim
+    if neighbor_list.box != system.box
+        throw(ArgumentError("Neighbor list box does not match system box"))
+    end
+
+    push!(system.neighbor_lists, neighbor_list)
+end
+
+function add_component!(system::System{dim}, interaction::AbstractInteraction{dim}) where dim
+    push!(system.interactions, interaction)
+end
+
+function add_component!(system::System{dim}, external_force::AbstractExternalForce{dim}) where dim
+    push!(system.external_forces, external_force)
+end
+
+function add_component!(system::System{dim}, integrator::AbstractIntegrator{dim}) where dim
+    if integrator.box != system.box
+        throw(ArgumentError("Integrator box does not match system box"))
+    end
+
+    if isnothing(system.clock.dt)
+        system.clock.dt = integrator.dt
+    elseif integrator.dt != system.clock.dt
+        throw(ArgumentError("Integrator dt does not match system dt"))
+    end
+
+    push!(system.integrators, integrator)
+end
+
+function add_component!(system::System, callback::Callback)
+    push!(system.callbacks, callback)
+end
+
+function add_component!(system::System, components::AbstractVector)
+    for component in components
+        add_component!(system, component)
+    end
+end
+
+function add_components!(system::System, components...)
+    for component in components
+        add_component!(system, component)
+    end
+end
+
+mutable struct Trajectories{dim}
+    tracked_bodies::Vector{<:AbstractBody{dim}}
+    history::Vector{Vector{<:AbstractBody{dim}}}
 
     start::Int64
     period::Int64
-end
-Trajectories(period::Int64; start::Int64 = 1) = Trajectories(Vector{Vector{<:Body}}(), start, period)
 
-function run_simulation!(system::System, trajectories::Union{Trajectories, Nothing}, num_steps::Int64; message_interval::Union{Float64, Nothing} = 10.0)
-    prev_step = 0
-    time_elapsed = 0.0
-    interval_start = time()
-    for step = 1 : num_steps
+    box::SVector{dim, Float64}
+end
+
+function Trajectories(tracked_bodies::Vector{<:AbstractBody{dim}}, period::Int64, box::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}}; start::Int64 = 1) where dim
+    if length(box) != dim
+        throw(DimensionMismatch("Box dimension $(length(box)) does not match body dimension $dim."))
+    end
+    return Trajectories{dim}(tracked_bodies, Vector{<:AbstractBody{dim}}[], start, period, SVector{dim, Float64}(box))
+end
+
+function run_simulation!(
+    system::System{dim},
+    num_steps::Int64;
+    trajectories::Union{
+        Trajectories{dim},
+        AbstractVector{<:Trajectories{dim}},
+        Tuple{Vararg{Trajectories{dim}}},
+        Nothing
+    } = nothing,
+    message_interval::Union{Float64, Nothing} = 10.0
+) where dim
+    if isnothing(trajectories)
+        trajectories = ()
+    elseif trajectories isa Trajectories
+        trajectories = (trajectories,)
+    end
+    
+    clock = system.clock
+    clock.total_steps = clock.step + num_steps
+    if !isnothing(message_interval)
+        current_time = time()
+        
+        clock.wall_start_time = current_time
+        clock.run_start_step = clock.step
+        clock.last_reported_time = current_time
+        clock.last_reported_step = clock.step
+    end
+
+    for _ = 1 : num_steps        
         for interaction in system.interactions
             compute_forces!(interaction)
         end
 
         for external_force in system.external_forces
-            compute_forces!(external_force)
+            compute_forces!(external_force) 
         end
 
-        update_bodies!(system.integrator)
-        
+        for integrator in system.integrators
+            update_bodies!(integrator)
+        end
+
         for neighbor_list in system.neighbor_lists
             update_neighbor_list!(neighbor_list)
         end
 
-        if !isnothing(trajectories) && (step - trajectories.start) % trajectories.period == 0
-            push!(trajectories.history, deepcopy(system.bodies))
-        end
+        clock.step += 1
+        clock.simulation_time = clock.step * clock.dt
 
-        interval_time = time() - interval_start
-        if !isnothing(message_interval) && (interval_time > message_interval || step == num_steps)
-            time_elapsed += interval_time
-            rate = (step - prev_step) / interval_time
-            println(hr_min_sec(time_elapsed), " | ",
-                    step, "/", num_steps, " (", round(step / num_steps * 100, digits = 1), "%) | ",
-                    round(rate, digits = 1), " steps/s | ",
-                    hr_min_sec((num_steps - step) / rate))
-            prev_step = step
-            interval_start = time()
-        end
-    end
-    println("Average steps/s: ", round(num_steps / time_elapsed, digits = 1))
-end
-run_simulation!(system::System, num_steps::Int64; message_interval::Union{Float64, Nothing} = 10.0) = run_simulation!(system, nothing, num_steps; message_interval = message_interval)
-
-function initialize_random_positions(N::Int64, r_cut::Float64, box::Vector{Float64}; max_attempts::Int64 = 100, excluded_region::Union{Function, Nothing} = nothing)
-    positions = Vector{Vector{Float64}}()
-
-    cell_counts = floor.(Int64, box ./ r_cut)
-    cell_sizes = box ./ cell_counts
-    cell_ids = DefaultDict{Tuple{Int64, Int64, Int64}, Vector{Int64}}(Vector{Int64}())
-
-    n = 0
-    attempts = 0
-    while n < N && attempts < max_attempts 
-        x_new, y_new, z_new = rand(3) .* box
-
-        if !isnothing(excluded_region) && excluded_region(x_new, y_new, z_new)
-           attempts += 1
-           continue
-        end
-
-        is_overlapping = false
-        i, j, k = floor.(Int64, [x_new, y_new, z_new] ./ cell_sizes)
-        for Δi = -1 : 1, Δj = -1 : 1, Δk = -1 : 1
-            iΔi, jΔj, kΔk = mod.([i + Δi, j + Δj, k + Δk], cell_counts)
-            for check_id in cell_ids[iΔi, jΔj, kΔk]
-                x_check, y_check, z_check = positions[check_id]
-
-                if (x_check - x_new)^2 + (y_check - y_new)^2 + (z_check - z_new)^2 < r_cut^2
-                    is_overlapping = true
-                    break
-                end
-            end
-            if is_overlapping
-                break
+        for callback in system.callbacks
+            if clock.step >= callback.start && clock.step % callback.period == 0
+                callback.func(callback.input..., callback.output)
             end
         end
-        if is_overlapping
-            attempts += 1
-            continue
-        end
 
-        n += 1
-        push!(cell_ids[i, j, k], n)
-        push!(positions, [x_new, y_new, z_new])
-    end
-
-    if attempts == max_attempts
-        println("Maximum attempts reached when initializing random positions.  Not all positions were generated.")
-    end
-
-    return positions
-end
-
-function initialize_lattice_positions()
-    # to be finished
-end
-
-###########################################################################################################################################
-# 
-###########################################################################################################################################
-
-@inline function hr_min_sec(time::Float64)
-    hours = trunc(Int64, time / 3600.0)
-    minutes = trunc(Int64, mod(time, 3600.0) / 60.0)
-    seconds = trunc(Int64, mod(time, 60.0))
-
-    return string(hours < 10 ? "0" : "", hours, 
-                  minutes < 10 ? ":0" : ":", minutes, 
-                  seconds < 10 ? ":0" : ":", seconds)
-end
-
-function get_ext(filename::String)
-    return filename[findlast(isequal('.'), filename) : end]
-end
-
-function save!(system::System, filename::String)
-    if !isdir(dirname(filename))
-        mkpath(dirname(filename))
-    end
-
-    open(filename, "w") do io
-        serialize(io, system)
-    end
-
-    println("$(filename) saved!")
-end
-
-function save!(trajectories::Trajectories, filename::String)
-    if !isdir(dirname(filename))
-        mkpath(dirname(filename))
-    end
-
-    if get_ext(filename) == ".txt"
-        open(filename, "w") do io
-            write(io, "t, x, y, z, id, body id\n")
-            for (t, bodies) in enumerate(trajectories.history)
-                for particle in get_particle_list(bodies)
-                    write(io, "$(t), $(particle.position[1]), $(particle.position[2]), $(particle.position[3]), $(particle.id), $(particle.body_id)\n")
-                end
+        for trajectory in trajectories
+            if clock.step >= trajectory.start && clock.step % trajectory.period == 0
+                push!(trajectory.history, deepcopy(trajectory.tracked_bodies))
             end
         end
-    else
-        open(filename, "w") do io
-            serialize(io, trajectories)
+
+        if !isnothing(message_interval)
+            if time() - clock.last_reported_time >= message_interval || clock.step == clock.total_steps
+                report_progress!(clock)
+            end
         end
     end
-    println("$(filename) saved!")
-end
-
-function load(filename::String)
-    object = begin
-        open(filename, "r") do io
-            deserialize(io)
-        end
+    if !isnothing(message_interval)
+        println("Average steps/s: ", round(num_steps / (time() - clock.wall_start_time), digits = 1))
     end
-    println("$(filename) loaded!")
-
-    return object
 end
