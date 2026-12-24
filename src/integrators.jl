@@ -32,9 +32,13 @@ end
 
 function update_body!(particle::Particle{dim}, kT::Float64, dt::Float64, box::SVector{dim, Float64}) where dim
     dt_γ = dt / particle.γ
-    noise_amplitude = sqrt(2 * kT * dt_γ)
+    Δr = dt_γ .* SVector{dim, Float64}(particle.force)
 
-    Δr = dt_γ .* SVector{dim, Float64}(particle.force) .+ noise_amplitude .* randn(SVector{dim, Float64})
+    if kT > 0.0
+        noise_amplitude = sqrt(2 * kT * dt_γ)
+        Δr += noise_amplitude .* randn(SVector{dim, Float64})
+    end
+
     translate_body!(particle, Δr)
     wrap!(particle.position, box)
 
@@ -57,10 +61,15 @@ function update_body!(rigid_body::RigidBody{2}, kT::Float64, dt::Float64, box::S
     end
 
     dt_trans = dt / rigid_body.γ_trans
-    Δr = dt_trans * f_total + sqrt(2 * kT * dt_trans) * SVector(randn(), randn())
+    Δr = dt_trans * f_total
 
     dt_rot = dt * rigid_body.μ_rot[3]
-    Δθ = dt_rot * τ_total + sqrt(2 * kT * dt_rot) * randn()
+    Δθ = dt_rot * τ_total
+
+    if kT > 0.0
+        Δr += sqrt(2 * kT * dt_trans) * SVector(randn(), randn())
+        Δθ += sqrt(2 * kT * dt_rot) * randn()
+    end
 
     translate_body!(rigid_body, Δr)
     rotate_body!(rigid_body, Δθ)
@@ -89,13 +98,23 @@ function update_body!(rigid_body::RigidBody{3}, kT::Float64, dt::Float64, box::S
     end
 
     dt_trans = dt / rigid_body.γ_trans
-    Δr = dt_trans * f_total + sqrt(2 * kT * dt_trans) * SVector(randn(), randn(), randn())
+    Δr = dt_trans * f_total
+
+    if kT > 0.0
+        Δr += sqrt(2 * kT * dt_trans) * SVector(randn(), randn(), randn())
+    end
 
     Δθ = zero(SVector{3, Float64})
-    for i in 1 : 3
+    for i in 1:3
         axis = SVector{3, Float64}(rigid_body.axes[i])
         dt_rot = dt * rigid_body.μ_rot[i]
-        Δθ += (dt_rot * dot(τ_total, axis) + sqrt(2 * kT * dt_rot) * randn()) * axis
+
+        Δθ_i = dt_rot * dot(τ_total, axis)
+        if kT > 0.0
+            Δθ_i += sqrt(2 * kT * dt_rot) * randn()
+        end
+
+        Δθ += Δθ_i * axis
     end
     θ = norm(Δθ)
 
