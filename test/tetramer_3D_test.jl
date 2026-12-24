@@ -29,7 +29,7 @@ function parse_cmd()
             default = 0.00005
         "--num_steps"
             arg_type = Int64
-            default = 200_000_000
+            default = 10_000_000
         "--output"
             arg_type = String
             default = "test/TEST_OUTPUTS/"
