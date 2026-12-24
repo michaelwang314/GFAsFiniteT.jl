@@ -1,16 +1,12 @@
 using GFAsFiniteT
 using ArgParse
 
-import GLMakie
+using GLMakie
 const Graphics = renderer()
 
 function parse_cmd()
     s = ArgParseSettings()
     @add_arg_table s begin
-        "--shape"
-            arg_type = String
-            default = "square"
-            range_tester = shape -> shape in ("square", "triangle")
         "--lj_method"
             arg_type = String
             default = "celllist"
@@ -46,7 +42,6 @@ end
 function run!()
     # Initialize parameters
     parsed_args = parse_cmd()
-    shape = parsed_args["shape"]
     lj_method = parsed_args["lj_method"]
 
     ktwist = parsed_args["ktwist"]
@@ -94,7 +89,7 @@ function run!()
     subunits = [
         begin
             new_subunit = duplicate(model_subunit)
-            translate!(new_subunit, [offset_xy + (i - 1) * spacing, offset_xy + (j - 1) * spacing, offset_z])
+            translate_body!(new_subunit, [offset_xy + (i - 1) * spacing, offset_xy + (j - 1) * spacing, offset_z])
             new_subunit
         end
         for i = 1 : 2, j = 1 : 2
@@ -238,10 +233,15 @@ function run!()
 
     # Save, load, and render
     println("Saving, loading, and rendering...")
-    save_data(output * "test_system.jld2"; system = system)
+    save_data(output * "test_system.jld2"; system = system, trajectories = body_trajectories)
     data = load_data(output * "test_system.jld2")
     system = data["system"]
-    run_simulation!(system, 10)
+    body_trajectories = data["trajectories"]
+    run_simulation!(system, 100000; trajectories = body_trajectories)
+    println("Run start step: $(system.clock.run_start_step)")
+    println("Current step: $(system.clock.step)")
+    println("Total steps: $(system.clock.total_steps)")
+    println("Simulation time: $(system.clock.simulation_time)")
 
     save_data(output * "test_trajectories.jld2"; trajectories = body_trajectories)
     save_data(output * "test_shapes.jld2"; shape_info = shape_info)

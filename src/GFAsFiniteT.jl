@@ -5,7 +5,7 @@ module GFAsFiniteT
 
     export AbstractBody, 
            Particle, RigidBody, 
-           translate!, rotate!, duplicate, get_particles, get_particle, same_rigid_body
+           translate_body!, rotate_body!, duplicate, get_particles, get_particle, same_rigid_body
 
     export AbstractNeighborList, 
            CellList, FixedBondList, 
@@ -24,7 +24,9 @@ module GFAsFiniteT
            Brownian, 
            update_bodies!, update_body!
 
-    export System, Trajectories, 
+    export Callback
+
+    export SimulationClock, System, Trajectories, 
            add_components!, run_simulation!
 
     export wrap, wrap!, wrap_displacement, hr_min_sec, save_data, load_data
@@ -36,6 +38,7 @@ module GFAsFiniteT
     include("interactions.jl")
     include("externalforces.jl")
     include("integrators.jl")
+    include("callbacks.jl")
     include("system.jl")
 
     export renderer

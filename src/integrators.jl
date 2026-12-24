@@ -35,7 +35,7 @@ function update_body!(particle::Particle{dim}, kT::Float64, dt::Float64, box::SV
     noise_amplitude = sqrt(2 * kT * dt_γ)
 
     Δr = dt_γ .* SVector{dim, Float64}(particle.force) .+ noise_amplitude .* randn(SVector{dim, Float64})
-    translate!(particle, Δr)
+    translate_body!(particle, Δr)
     wrap!(particle.position, box)
 
     fill!(particle.force, 0.0)
@@ -62,13 +62,13 @@ function update_body!(rigid_body::RigidBody{2}, kT::Float64, dt::Float64, box::S
     dt_rot = dt * rigid_body.μ_rot[3]
     Δθ = dt_rot * τ_total + sqrt(2 * kT * dt_rot) * randn()
 
-    translate!(rigid_body, Δr)
-    rotate!(rigid_body, Δθ)
+    translate_body!(rigid_body, Δr)
+    rotate_body!(rigid_body, Δθ)
 
     centroid = SVector{2, Float64}(rigid_body.centroid)
     Δwrap = wrap.(centroid, box) - centroid
     if !iszero(Δwrap)
-        translate!(rigid_body, Δwrap)
+        translate_body!(rigid_body, Δwrap)
     end
 end
 
@@ -99,14 +99,14 @@ function update_body!(rigid_body::RigidBody{3}, kT::Float64, dt::Float64, box::S
     end
     θ = norm(Δθ)
 
-    translate!(rigid_body, Δr)
+    translate_body!(rigid_body, Δr)
     if θ > 0.0
-        rotate!(rigid_body, Δθ / θ, θ)
+        rotate_body!(rigid_body, Δθ / θ, θ)
     end
 
     centroid = SVector{3, Float64}(rigid_body.centroid)
     Δwrap = wrap.(centroid, box) - centroid
     if !iszero(Δwrap)
-        translate!(rigid_body, Δwrap)
+        translate_body!(rigid_body, Δwrap)
     end
 end

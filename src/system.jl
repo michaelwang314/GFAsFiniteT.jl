@@ -1,3 +1,39 @@
+mutable struct SimulationClock
+    step::Int64
+    simulation_time::Float64
+    dt::Union{Nothing, Float64}
+    total_steps::Union{Nothing, Int64}
+
+    wall_start_time::Union{Nothing, Float64}
+    run_start_step::Union{Nothing, Int64}
+    last_reported_time::Union{Nothing, Float64}
+    last_reported_step::Union{Nothing, Int64}
+end
+
+function SimulationClock()
+    return SimulationClock(0, 0.0, nothing, nothing, nothing, nothing, nothing, nothing)
+end
+
+function report_progress!(clock::SimulationClock)
+    current_time = time()
+    interval_time = current_time - clock.last_reported_time
+    elapsed = current_time - clock.wall_start_time
+    completed = clock.step - clock.run_start_step
+    total = clock.total_steps - clock.run_start_step
+    rate = (clock.step - clock.last_reported_step) / interval_time
+    remaining = (clock.total_steps - clock.step) / rate
+
+    println(
+        hr_min_sec(elapsed), " | ",
+        completed, "/", total, " (", round(completed / total * 100, digits = 1), "%) | ",
+        round(rate, digits = 1), " steps/s | ",
+        hr_min_sec(remaining)
+    )
+
+    clock.last_reported_time = current_time
+    clock.last_reported_step = clock.step
+end
+
 mutable struct System{dim}
     bodies::Vector{AbstractBody{dim}}
     neighbor_lists::Vector{AbstractNeighborList{dim}}
@@ -5,11 +41,9 @@ mutable struct System{dim}
     external_forces::Vector{AbstractExternalForce{dim}}
     integrators::Vector{AbstractIntegrator{dim}}
 
-    callbacks::Any
+    callbacks::Vector{Callback}
 
-    dt::Union{Nothing,Float64}
-    step::Int64
-    time::Float64
+    clock::SimulationClock
 
     box::SVector{dim,Float64}
 end
@@ -23,10 +57,8 @@ function System(box::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}})
         AbstractInteraction{dim}[],
         AbstractExternalForce{dim}[],
         AbstractIntegrator{dim}[],
-        nothing,
-        nothing,
-        0,
-        0.0,
+        Callback[],
+        SimulationClock(),
         SVector{dim,Float64}(box),
     )
 end
@@ -56,13 +88,17 @@ function add_component!(system::System{dim}, integrator::AbstractIntegrator{dim}
         throw(ArgumentError("Integrator box does not match system box"))
     end
 
-    if isnothing(system.dt)
-        system.dt = integrator.dt
-    elseif integrator.dt != system.dt
+    if isnothing(system.clock.dt)
+        system.clock.dt = integrator.dt
+    elseif integrator.dt != system.clock.dt
         throw(ArgumentError("Integrator dt does not match system dt"))
     end
 
     push!(system.integrators, integrator)
+end
+
+function add_component!(system::System, callback::Callback)
+    push!(system.callbacks, callback)
 end
 
 function add_component!(system::System, components::AbstractVector)
@@ -111,10 +147,18 @@ function run_simulation!(
         trajectories = (trajectories,)
     end
     
-    prev_step = 0
-    time_elapsed = 0.0
-    interval_start = time()
-    for step = 1 : num_steps        
+    clock = system.clock
+    clock.total_steps = clock.step + num_steps
+    if !isnothing(message_interval)
+        current_time = time()
+        
+        clock.wall_start_time = current_time
+        clock.run_start_step = clock.step
+        clock.last_reported_time = current_time
+        clock.last_reported_step = clock.step
+    end
+
+    for _ = 1 : num_steps        
         for interaction in system.interactions
             compute_forces!(interaction)
         end
@@ -131,30 +175,28 @@ function run_simulation!(
             update_neighbor_list!(neighbor_list)
         end
 
-        system.step += 1
-        system.time = system.step * system.dt
+        clock.step += 1
+        clock.simulation_time = clock.step * clock.dt
+
+        for callback in system.callbacks
+            if clock.step >= callback.start && clock.step % callback.period == 0
+                callback.func(callback.input..., callback.output)
+            end
+        end
 
         for trajectory in trajectories
-            if system.step >= trajectory.start && system.step % trajectory.period == 0
+            if clock.step >= trajectory.start && clock.step % trajectory.period == 0
                 push!(trajectory.history, deepcopy(trajectory.tracked_bodies))
             end
         end
 
         if !isnothing(message_interval)
-            interval_time = time() - interval_start
-            if interval_time > message_interval || step == num_steps
-                time_elapsed += interval_time
-                rate = (step - prev_step) / interval_time
-                println(hr_min_sec(time_elapsed), " | ",
-                        step, "/", num_steps, " (", round(step / num_steps * 100, digits = 1), "%) | ",
-                        round(rate, digits = 1), " steps/s | ",
-                        hr_min_sec((num_steps - step) / rate))
-                prev_step = step
-                interval_start = time()
+            if time() - clock.last_reported_time >= message_interval || clock.step == clock.total_steps
+                report_progress!(clock)
             end
         end
     end
     if !isnothing(message_interval)
-        println("Average steps/s: ", round(num_steps / time_elapsed, digits = 1))
+        println("Average steps/s: ", round(num_steps / (time() - clock.wall_start_time), digits = 1))
     end
 end

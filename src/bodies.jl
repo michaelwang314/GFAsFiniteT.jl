@@ -18,12 +18,12 @@ function Particle(position::AbstractVector{Float64}, type::Symbol; γ::Float64 =
     return Particle{dim}(position, zeros(dim), γ, type, nothing)
 end
 
-@inline function translate!(body::Particle{dim}, Δr::SVector{dim, Float64}) where dim
+@inline function translate_body!(body::Particle{dim}, Δr::SVector{dim, Float64}) where dim
     body.position .+= Δr
 end
 
-function translate!(body::Particle{dim}, Δr::AbstractVector{<:Real}) where dim
-    translate!(body, SVector{dim, Float64}(Δr))
+function translate_body!(body::Particle{dim}, Δr::AbstractVector{<:Real}) where dim
+    translate_body!(body, SVector{dim, Float64}(Δr))
 end
 
 ###########################################################################################################################################
@@ -96,18 +96,18 @@ function set_body_id!(body::RigidBody; body_id::Symbol = gensym(:body))
     end
 end
 
-@inline function translate!(body::RigidBody{dim}, Δr::SVector{dim, Float64}) where dim
+@inline function translate_body!(body::RigidBody{dim}, Δr::SVector{dim, Float64}) where dim
     body.centroid .+= Δr
     for particle in body.particles
-        translate!(particle, Δr)
+        translate_body!(particle, Δr)
     end
 end
 
-function translate!(body::RigidBody{dim}, Δr::AbstractVector{<:Real}) where dim
-    translate!(body, SVector{dim, Float64}(Δr))
+function translate_body!(body::RigidBody{dim}, Δr::AbstractVector{<:Real}) where dim
+    translate_body!(body, SVector{dim, Float64}(Δr))
 end
 
-@inline function rotate!(body::RigidBody{2}, θ::Float64)
+@inline function rotate_body!(body::RigidBody{2}, θ::Float64)
     s, c = sincos(θ)
 
     R = @SMatrix [
@@ -129,7 +129,7 @@ end
     end
 end
 
-@inline function rotate!(body::RigidBody{3}, rotation_axis::SVector{3, Float64}, θ::Float64)
+@inline function rotate_body!(body::RigidBody{3}, rotation_axis::SVector{3, Float64}, θ::Float64)
     s, c = sincos(θ)
     u = rotation_axis
     ux, uy, uz = u
@@ -153,8 +153,8 @@ end
     end
 end
 
-function rotate!(body::RigidBody{3}, rotation_axis::AbstractVector{<:Real}, θ::Float64)
-    rotate!(body, SVector{3, Float64}(rotation_axis), θ)
+function rotate_body!(body::RigidBody{3}, rotation_axis::AbstractVector{<:Real}, θ::Float64)
+    rotate_body!(body, SVector{3, Float64}(rotation_axis), θ)
 end
 
 @inline function same_rigid_body(p1::Particle, p2::Particle)

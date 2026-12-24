@@ -1,16 +1,13 @@
 using GFAsFiniteT
+using LinearAlgebra
 using ArgParse
 
-import GLMakie
+using GLMakie
 const Graphics = renderer()
 
 function parse_cmd()
     s = ArgParseSettings()
     @add_arg_table s begin
-        "--shape"
-            arg_type = String
-            default = "square"
-            range_tester = shape -> shape in ("square", "triangle")
         "--lj_method"
             arg_type = String
             default = "celllist"
@@ -40,10 +37,42 @@ function parse_cmd()
     return parse_args(s)
 end
 
+function compute_angle_histogram!(subunits::Matrix{RigidBody{2}}, bin_size::Float64, output::Vector{Float64})
+    e00 = (
+        (get_particle(subunits[1, 1], :nl).position .+ get_particle(subunits[1, 1], :nr).position) - 
+        (get_particle(subunits[1, 1], :eu).position .+ get_particle(subunits[1, 1], :ed).position)
+    ) ./ 2
+    e10 = (
+        (get_particle(subunits[2, 1], :nl).position .+ get_particle(subunits[2, 1], :nr).position) - 
+        (get_particle(subunits[2, 1], :wu).position .+ get_particle(subunits[2, 1], :wd).position)
+    ) ./ 2
+    e01 = (
+        (get_particle(subunits[1, 2], :eu).position .+ get_particle(subunits[1, 2], :ed).position) - 
+        (get_particle(subunits[1, 2], :sl).position .+ get_particle(subunits[1, 2], :sr).position)
+    ) ./ 2
+
+    dot_10_00 = dot(e10, e00) / (norm(e10) * norm(e00))
+    θ_10_00 = acos(-1 <= dot_10_00 <= 1 ? dot_10_00 : sign(dot_10_00))
+
+    dot_01_00 = dot(e01, -e00) / (norm(e01) * norm(e00))
+    θ_01_00 = acos(-1 <= dot_01_00 <= 1 ? dot_01_00 : sign(dot_01_00))
+
+    if θ_10_00 < θ_01_00
+        if e10[1] * e00[2] - e10[2] * e00[1] >= 0
+            θ_10_00 = pi / 2 - abs(θ_10_00 - pi / 2)
+            output[trunc(Int64, θ_10_00 / bin_size) + 1] += 1
+        end
+    else
+        if -e00[1] * e01[2] + e00[2] * e01[1] >= 0
+            θ_01_00 = pi / 2 - abs(θ_01_00 - pi / 2)
+            output[trunc(Int64, θ_01_00 / bin_size) + 1] += 1
+        end
+    end
+end
+
 function run!()
     # Initialize parameters
     parsed_args = parse_cmd()
-    shape = parsed_args["shape"]
     lj_method = parsed_args["lj_method"]
 
     ktwist = parsed_args["ktwist"]
@@ -84,7 +113,7 @@ function run!()
     subunits = [
         begin
             new_subunit = duplicate(model_subunit)
-            translate!(new_subunit, [offset + (i - 1) * spacing, offset + (j - 1) * spacing])
+            translate_body!(new_subunit, [offset + (i - 1) * spacing, offset + (j - 1) * spacing])
             new_subunit
         end
         for i = 1 : 2, j = 1 : 2
@@ -161,11 +190,15 @@ function run!()
     # Initialize integrator
     brownian = Brownian(bodies, kT, dt, box)
 
+    # Initialize callback
+    num_bins = 100
+    angle_calculation = Callback(compute_angle_histogram!, (subunits, pi / (2 * num_bins)), zeros(Float64, num_bins + 1), 10)
+
     # Add components to system
     if lj_method == "celllist"
-        add_components!(system, [bodies, [hb, lj], cell_list, brownian])
+        add_components!(system, [bodies, [hb, lj], cell_list, brownian, angle_calculation])
     elseif lj_method == "fixed"
-        add_components!(system, [bodies, [hb, lj], brownian])
+        add_components!(system, [bodies, [hb, lj], brownian, angle_calculation])
     end
 
     # Set save interval
@@ -174,6 +207,17 @@ function run!()
 
     # Run simulation
     run_simulation!(system, num_steps; trajectories = [body_trajectories, particle_trajectories])
+
+    # Plot angle distribution
+    angle_histogram = angle_calculation.output
+    angle_histogram /= (sum(angle_histogram) * pi / (2 * num_bins))
+    
+    fig = GLMakie.Figure()
+    ax = GLMakie.Axis(fig[1, 1], xlabel = "angle", ylabel = "probability")
+
+    GLMakie.scatter!(ax, pi / (2 * (num_bins + 1)) * [i - 1 for i = 1 : length(angle_histogram)], angle_histogram, markersize = 10, color = :blue)
+
+    wait(GLMakie.display(fig))
 
     # Render rigid bodies
     shape_info = Graphics.shape_entries(
@@ -224,10 +268,15 @@ function run!()
 
     # Save, load, and render
     println("Saving, loading, and rendering...")
-    save_data(output * "test_system.jld2"; system = system)
+    save_data(output * "test_system.jld2"; system = system, trajectories = body_trajectories)
     data = load_data(output * "test_system.jld2")
     system = data["system"]
-    run_simulation!(system, 10)
+    body_trajectories = data["trajectories"]
+    run_simulation!(system, 100000; trajectories = body_trajectories)
+    println("Run start step: $(system.clock.run_start_step)")
+    println("Current step: $(system.clock.step)")
+    println("Total steps: $(system.clock.total_steps)")
+    println("Simulation time: $(system.clock.simulation_time)")
 
     save_data(output * "test_trajectories.jld2"; trajectories = body_trajectories)
     save_data(output * "test_shapes.jld2"; shape_info = shape_info)
