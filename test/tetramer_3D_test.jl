@@ -1,5 +1,6 @@
 using GFAsFiniteT
 using ArgParse
+using LinearAlgebra
 
 using GLMakie
 const Graphics = renderer()
@@ -37,6 +38,39 @@ function parse_cmd()
             default = 10
     end
     return parse_args(s)
+end
+
+function compute_angle_histogram!(subunits::Matrix{RigidBody{3}}, bin_size::Float64, output::Vector{Float64})
+    e00 = (
+        subunits[1, 1].particles[3].position + subunits[1, 1].particles[4].position -
+        subunits[1, 1].particles[1].position - subunits[1, 1].particles[2].position
+    ) / 2
+    e10 = (
+        subunits[2, 1].particles[3].position + subunits[2, 1].particles[4].position -
+        subunits[2, 1].particles[5].position - subunits[2, 1].particles[6].position
+    ) / 2
+    e01 = (
+        subunits[1, 2].particles[1].position + subunits[1, 2].particles[2].position -
+        subunits[1, 2].particles[7].position - subunits[1, 2].particles[8].position
+    ) / 2
+
+    norm00 = norm(e00)
+    cos10 = dot(e10, e00) / (norm(e10) * norm00)
+    cos01 = -dot(e01, e00) / (norm(e01) * norm00)
+
+    if cos10 > cos01
+        if e10[1] * e00[2] - e10[2] * e00[1] >= 0
+            θ = acos(clamp(cos10, -1.0, 1.0))
+            θ = min(θ, pi - θ)
+            output[trunc(Int64, θ / bin_size) + 1] += 1
+        end
+    else
+        if e00[2] * e01[1] - e00[1] * e01[2] >= 0
+            θ = acos(clamp(cos01, -1.0, 1.0))
+            θ = min(θ, pi - θ)
+            output[trunc(Int64, θ / bin_size) + 1] += 1
+        end
+    end
 end
 
 function run!()
@@ -170,11 +204,15 @@ function run!()
     # Initialize integrator
     brownian = Brownian(bodies, kT, dt, box)
 
+    # Initialize callback
+    num_bins = 100
+    angle_calculation = Callback(compute_angle_histogram!, (subunits, pi / (2 * num_bins)), zeros(Float64, num_bins + 1), 10)
+
     # Add components to system
     if lj_method == "celllist"
-        add_components!(system, [bodies, [hb, lj], cell_list, brownian])
+        add_components!(system, [bodies, [hb, lj], cell_list, brownian, angle_calculation])
     elseif lj_method == "fixed"
-        add_components!(system, [bodies, [hb, lj], brownian])
+        add_components!(system, [bodies, [hb, lj], brownian, angle_calculation])
     end
 
     # Set save interval
@@ -183,6 +221,24 @@ function run!()
 
     # Run simulation
     run_simulation!(system, num_steps; trajectories = [body_trajectories, particle_trajectories])
+
+    # Plot angle distribution
+    println("Computing and display angle distribution...")
+    angle_histogram = angle_calculation.output
+    angle_histogram /= (sum(angle_histogram) * pi / (2 * num_bins))
+    
+    fig = Figure()
+    ax = Axis(fig[1, 1], xlabel = "angle", ylabel = "probability")
+
+    scatter!(ax, pi / (2 * (num_bins + 1)) * [i - 1 for i = 1 : length(angle_histogram)], angle_histogram, markersize = 10, color = :blue)
+
+    screen = GLMakie.Screen(visible = false)
+    display(screen, fig)
+
+    GLMakie.colorbuffer(screen)
+    GLMakie.set_screen_visibility!(screen, true)
+
+    wait(screen)
 
     # Render rigid bodies
     shape_info = Graphics.shape_entries(

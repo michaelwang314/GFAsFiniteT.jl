@@ -39,33 +39,33 @@ end
 
 function compute_angle_histogram!(subunits::Matrix{RigidBody{2}}, bin_size::Float64, output::Vector{Float64})
     e00 = (
-        (get_particle(subunits[1, 1], :nl).position .+ get_particle(subunits[1, 1], :nr).position) - 
-        (get_particle(subunits[1, 1], :eu).position .+ get_particle(subunits[1, 1], :ed).position)
-    ) ./ 2
+        subunits[1, 1].particles[3].position + subunits[1, 1].particles[4].position -
+        subunits[1, 1].particles[1].position - subunits[1, 1].particles[2].position
+    ) / 2
     e10 = (
-        (get_particle(subunits[2, 1], :nl).position .+ get_particle(subunits[2, 1], :nr).position) - 
-        (get_particle(subunits[2, 1], :wu).position .+ get_particle(subunits[2, 1], :wd).position)
-    ) ./ 2
+        subunits[2, 1].particles[3].position + subunits[2, 1].particles[4].position -
+        subunits[2, 1].particles[5].position - subunits[2, 1].particles[6].position
+    ) / 2
     e01 = (
-        (get_particle(subunits[1, 2], :eu).position .+ get_particle(subunits[1, 2], :ed).position) - 
-        (get_particle(subunits[1, 2], :sl).position .+ get_particle(subunits[1, 2], :sr).position)
-    ) ./ 2
+        subunits[1, 2].particles[1].position + subunits[1, 2].particles[2].position -
+        subunits[1, 2].particles[7].position - subunits[1, 2].particles[8].position
+    ) / 2
 
-    dot_10_00 = dot(e10, e00) / (norm(e10) * norm(e00))
-    θ_10_00 = acos(-1 <= dot_10_00 <= 1 ? dot_10_00 : sign(dot_10_00))
+    norm00 = norm(e00)
+    cos10 = dot(e10, e00) / (norm(e10) * norm00)
+    cos01 = -dot(e01, e00) / (norm(e01) * norm00)
 
-    dot_01_00 = dot(e01, -e00) / (norm(e01) * norm(e00))
-    θ_01_00 = acos(-1 <= dot_01_00 <= 1 ? dot_01_00 : sign(dot_01_00))
-
-    if θ_10_00 < θ_01_00
+    if cos10 > cos01
         if e10[1] * e00[2] - e10[2] * e00[1] >= 0
-            θ_10_00 = pi / 2 - abs(θ_10_00 - pi / 2)
-            output[trunc(Int64, θ_10_00 / bin_size) + 1] += 1
+            θ = acos(clamp(cos10, -1.0, 1.0))
+            θ = min(θ, pi - θ)
+            output[trunc(Int64, θ / bin_size) + 1] += 1
         end
     else
-        if -e00[1] * e01[2] + e00[2] * e01[1] >= 0
-            θ_01_00 = pi / 2 - abs(θ_01_00 - pi / 2)
-            output[trunc(Int64, θ_01_00 / bin_size) + 1] += 1
+        if e00[2] * e01[1] - e00[1] * e01[2] >= 0
+            θ = acos(clamp(cos01, -1.0, 1.0))
+            θ = min(θ, pi - θ)
+            output[trunc(Int64, θ / bin_size) + 1] += 1
         end
     end
 end
@@ -209,15 +209,22 @@ function run!()
     run_simulation!(system, num_steps; trajectories = [body_trajectories, particle_trajectories])
 
     # Plot angle distribution
+    println("Computing and display angle distribution...")
     angle_histogram = angle_calculation.output
     angle_histogram /= (sum(angle_histogram) * pi / (2 * num_bins))
     
-    fig = GLMakie.Figure()
-    ax = GLMakie.Axis(fig[1, 1], xlabel = "angle", ylabel = "probability")
+    fig = Figure()
+    ax = Axis(fig[1, 1], xlabel = "angle", ylabel = "probability")
 
-    GLMakie.scatter!(ax, pi / (2 * (num_bins + 1)) * [i - 1 for i = 1 : length(angle_histogram)], angle_histogram, markersize = 10, color = :blue)
+    scatter!(ax, pi / (2 * (num_bins + 1)) * [i - 1 for i = 1 : length(angle_histogram)], angle_histogram, markersize = 10, color = :blue)
 
-    wait(GLMakie.display(fig))
+    screen = GLMakie.Screen(visible = false)
+    display(screen, fig)
+
+    GLMakie.colorbuffer(screen)
+    GLMakie.set_screen_visibility!(screen, true)
+
+    wait(screen)
 
     # Render rigid bodies
     shape_info = Graphics.shape_entries(
