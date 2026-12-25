@@ -46,10 +46,9 @@ function update_body!(particle::Particle{dim}, kT::Float64, dt::Float64, box::SV
 end
 
 function update_body!(rigid_body::RigidBody{2}, kT::Float64, dt::Float64, box::SVector{2, Float64})
+    centroid = SVector{2, Float64}(rigid_body.centroid)
     f_total = zero(SVector{2, Float64})
     τ_total = 0.0
-    centroid = SVector{2, Float64}(rigid_body.centroid)
-
     for particle in rigid_body.particles
         f = SVector{2, Float64}(particle.force)
         r = SVector{2, Float64}(particle.position) - centroid
@@ -81,12 +80,10 @@ function update_body!(rigid_body::RigidBody{2}, kT::Float64, dt::Float64, box::S
     end
 end
 
-
 function update_body!(rigid_body::RigidBody{3}, kT::Float64, dt::Float64, box::SVector{3, Float64})
+    centroid = SVector{3, Float64}(rigid_body.centroid)
     f_total = zero(SVector{3, Float64})
     τ_total = zero(SVector{3, Float64})
-    centroid = SVector{3, Float64}(rigid_body.centroid)
-
     for particle in rigid_body.particles
         f = SVector{3, Float64}(particle.force)
         r = SVector{3, Float64}(particle.position) - centroid

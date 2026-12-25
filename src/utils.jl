@@ -88,7 +88,12 @@ Fractional seconds are discarded, and hours may exceed 24.
                   lpad(seconds, 2, '0'))
 end
 
-function save_data(filename::AbstractString; kwargs...)
+function save_data(filename::AbstractString; overwrite::Bool = false, kwargs...)
+    if isfile(filename) && !overwrite
+        @warn "File '$filename' already exists. To overwrite it, set overwrite = true."
+        return
+    end
+
     JLD2.jldsave(filename; kwargs...)
 end
 

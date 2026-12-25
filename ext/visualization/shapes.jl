@@ -54,3 +54,12 @@ end
 function shape_entries(type::Symbol, shape::AbstractShape; kwargs...)
     return shape_entries([type], shape; kwargs...)
 end
+
+function bond_entries(pairs::Vector{Tuple{Symbol, Symbol}}; kwargs...)
+    properties = (; kwargs...)
+    return Dict(pair => properties for pair in pairs)
+end
+
+function bond_entries(pair::Tuple{Symbol, Symbol}; kwargs...)
+    return bond_entries([pair]; kwargs...)
+end
