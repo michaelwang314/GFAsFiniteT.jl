@@ -192,7 +192,7 @@ function run!()
 
     # Initialize callback
     num_bins = 100
-    angle_calculation = Callback(compute_angle_histogram!, (subunits, pi / (2 * num_bins)), zeros(Float64, num_bins + 1), 10)
+    angle_calculation = Callback(compute_angle_histogram!, (subunits, pi / (2 * num_bins)), zeros(Float64, num_bins + 1), histogram_interval)
 
     # Add components to system
     if lj_method == "celllist"
