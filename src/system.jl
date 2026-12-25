@@ -113,26 +113,58 @@ function add_components!(system::System, components...)
     end
 end
 
-mutable struct Trajectories{dim}
-    tracked_bodies::Vector{<:AbstractBody{dim}}
-    history::Vector{Vector{<:AbstractBody{dim}}}
+mutable struct Trajectories{dim, BodyType <: AbstractBody{dim}}
+    tracked_bodies::Vector{BodyType}
+    tracked_bonds::Union{Nothing, Vector{Tuple{Particle{dim}, Particle{dim}}}}
+
+    history::Vector{NamedTuple{
+        (:bodies, :bonds),
+        Tuple{
+            Vector{BodyType},
+            Union{Nothing, Vector{Tuple{Particle{dim}, Particle{dim}}}}
+        }
+    }}
 
     start::Int64
     period::Int64
-
     box::SVector{dim, Float64}
 end
 
-function Trajectories(tracked_bodies::Vector{<:AbstractBody{dim}}, period::Int64, box::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}}; start::Int64 = 1) where dim
+function Trajectories(
+    tracked_bodies::Vector{BodyType},
+    period::Int64,
+    box::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}};
+    tracked_bonds::Union{Nothing, FixedBondList{dim}, Vector{Tuple{Particle{dim}, Particle{dim}}}} = nothing,
+    start::Int64 = 1
+) where {dim, BodyType <: AbstractBody{dim}}
     if length(box) != dim
         throw(DimensionMismatch("Box dimension $(length(box)) does not match body dimension $dim."))
     end
-    return Trajectories{dim}(tracked_bodies, Vector{<:AbstractBody{dim}}[], start, period, SVector{dim, Float64}(box))
+
+    if !isnothing(tracked_bonds)
+        tracked_bonds = get_unique_bond_pairs(tracked_bonds)
+    end
+
+    Snapshot = NamedTuple{(:bodies, :bonds),
+        Tuple{
+            Vector{BodyType}, 
+            Union{Nothing, Vector{Tuple{Particle{dim}, Particle{dim}}}}
+        }
+    }
+    history = Snapshot[]
+
+    return Trajectories{dim, BodyType}(
+        tracked_bodies,
+        tracked_bonds,
+        history,
+        start,
+        period,
+        SVector{dim, Float64}(box)
+    )
 end
 
 function run_simulation!(
-    system::System{dim},
-    num_steps::Int64;
+    system::System{dim}, num_steps::Int64;
     trajectories::Union{
         Trajectories{dim},
         AbstractVector{<:Trajectories{dim}},
@@ -186,7 +218,9 @@ function run_simulation!(
 
         for trajectory in trajectories
             if clock.step >= trajectory.start && clock.step % trajectory.period == 0
-                push!(trajectory.history, deepcopy(trajectory.tracked_bodies))
+                push!(trajectory.history, 
+                    deepcopy((bodies = trajectory.tracked_bodies, bonds = trajectory.tracked_bonds))
+                )
             end
         end
 
