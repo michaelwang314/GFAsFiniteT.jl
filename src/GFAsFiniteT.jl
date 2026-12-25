@@ -9,7 +9,7 @@ module GFAsFiniteT
 
     export AbstractNeighborList, 
            CellList, FixedBondList, 
-           update_neighbor_list!
+           update_neighbor_list!, get_unique_bond_pairs
 
     export AbstractInteraction, 
            LennardJonesParameters, LennardJones, 

@@ -193,6 +193,88 @@ function update_objects!(vertices::Observable, bodies::AbstractVector{<:RigidBod
     vertices[] = get_polyhedron_vertices(bodies, shape; offsets)
 end
 
+# Draw minimum-image bonds, including their representations on both sides of
+# a periodic boundary. Segments may extend outside the primary simulation box.
+function get_bond_points(
+    bonds::AbstractVector{<:Tuple{Particle{dim}, Particle{dim}}},
+    box::SVector{dim, Float64};
+    offsets = [zero(SVector{dim, Float64})]
+) where dim
+    points = Point{dim, Float32}[]
+
+    for offset in offsets
+        for (p1, p2) in bonds
+            r1 = SVector{dim, Float64}(p1.position)
+            r2 = SVector{dim, Float64}(p2.position)
+            displacement = SVector{dim, Float64}(ntuple(
+                i -> wrap_displacement(r2[i] - r1[i], box[i]), dim
+            ))
+
+            # The minimum-image bond anchored at the first particle.
+            push!(points, Point{dim, Float32}(Tuple(r1 + offset)))
+            push!(points, Point{dim, Float32}(Tuple(r1 + displacement + offset)))
+
+            # If the bond crosses a periodic boundary, draw the corresponding
+            # segment anchored at the second particle as well.
+            if displacement != r2 - r1
+                push!(points, Point{dim, Float32}(Tuple(r2 - displacement + offset)))
+                push!(points, Point{dim, Float32}(Tuple(r2 + offset)))
+            end
+        end
+    end
+
+    return points
+end
+
+# Render bond pairs grouped by their unordered particle types and style.
+function initialize_objects(
+    ax,
+    bonds::AbstractVector{<:Tuple{Particle{dim}, Particle{dim}}},
+    bond_info::AbstractDict,
+    box::SVector{dim, Float64};
+    offsets = [zero(SVector{dim, Float64})]
+) where dim
+    objects = []
+    groups = []
+
+    for (n, (p1, p2)) in enumerate(bonds)
+        properties = get(bond_info, (p1.type, p2.type), nothing)
+        if isnothing(properties)
+            properties = get(bond_info, (p2.type, p1.type), nothing)
+        end
+        isnothing(properties) && continue
+
+        group_index = findfirst(group -> isequal(group.properties, properties), groups)
+        if isnothing(group_index)
+            push!(groups, (properties = properties, indices = Int[]))
+            group_index = length(groups)
+        end
+        push!(groups[group_index].indices, n)
+    end
+
+    for group in groups
+        positions = Observable(get_bond_points(bonds[group.indices], box; offsets))
+        plot = linesegments!(ax, positions; group.properties...)
+        push!(objects, (
+            indices = group.indices,
+            object = (observable = positions, plot = plot),
+            offsets = offsets,
+            box = box
+        ))
+    end
+
+    return objects
+end
+
+function update_objects!(objects::AbstractVector, bonds::AbstractVector{<:Tuple{Particle{dim}, Particle{dim}}}) where dim
+    for entry in objects
+        entry.object.observable[] = get_bond_points(
+            bonds[entry.indices], entry.box;
+            offsets = entry.offsets
+        )
+    end
+end
+
 # Group bodies into vectors compatible with each shape's rendering methods.
 function grouped_bodies(bodies, indices, shape::DiskShape)
     return AbstractBody{2}[bodies[i] for i in indices]
@@ -259,17 +341,21 @@ function update_objects!(objects::AbstractVector, bodies::AbstractVector{<:Abstr
     end
 end
 
-function initialize_periodic_images!(ax, bodies::Vector{<:AbstractBody{dim}}, shape_info, box::SVector{dim, Float64}) where dim
+function get_periodic_offsets(box::SVector{dim, Float64}) where dim
     offsets = SVector{dim, Float64}[]
     for indices in CartesianIndices(ntuple(_ -> -1 : 1, dim))
         iszero(indices) && continue
         push!(offsets, SVector{dim, Float64}(ntuple(i -> indices[i] * box[i], dim)))
     end
 
-    return initialize_objects(ax, bodies, shape_info; offsets)
+    return offsets
 end
 
-function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol, <:NamedTuple}; show_box::Bool = true)
+function initialize_periodic_images!(ax, bodies::Vector{<:AbstractBody{dim}}, shape_info, box::SVector{dim, Float64}) where dim
+    return initialize_objects(ax, bodies, shape_info; offsets = get_periodic_offsets(box))
+end
+
+function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol, <:NamedTuple}; show_box::Bool = true, bond_info = nothing)
     history = trajectories.history
     if isempty(history)
         error("Cannot render an empty trajectory.")
@@ -294,7 +380,11 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
         )
     end
 
-    objects = initialize_objects(ax, history[1], shape_info)
+    body_objects = initialize_objects(ax, history[1].bodies, shape_info)
+    bond_objects = []
+    if !isnothing(bond_info) && !isnothing(history[1].bonds)
+        bond_objects = initialize_objects(ax, history[1].bonds, bond_info, box)
+    end
 
     # Controls below the plot
     controls = GridLayout(fig[2, 1])
@@ -330,7 +420,8 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
     reset_view = Button(button_controls[1, 1], label = "Reset", width = 80, height = 30)
     Label(button_controls[1, 2], "Periodic view:")
     periodic_toggle = Toggle(button_controls[1, 3], active = false)
-    periodic_objects = []
+    periodic_body_objects = []
+    periodic_bond_objects = []
 
     on(reset_view.clicks) do _
         if periodic_toggle.active[]
@@ -343,17 +434,26 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
     end
 
     on(frame_slider.value) do frame
-        update_objects!(objects, history[frame])
-        update_objects!(periodic_objects, history[frame])
+        update_objects!(body_objects, history[frame].bodies)
+        update_objects!(periodic_body_objects, history[frame].bodies)
+        if !isempty(bond_objects)
+            update_objects!(bond_objects, history[frame].bonds)
+            update_objects!(periodic_bond_objects, history[frame].bonds)
+        end
     end
 
     on(periodic_toggle.active) do active
         if active
             frame = frame_slider.value[]
-            append!(periodic_objects,
-                initialize_periodic_images!(ax, history[frame], shape_info, box))
+            append!(periodic_body_objects,
+                initialize_periodic_images!(ax, history[frame].bodies, shape_info, box))
+            if !isempty(bond_objects)
+                append!(periodic_bond_objects,
+                    initialize_objects(ax, history[frame].bonds, bond_info, box;
+                        offsets = get_periodic_offsets(box)))
+            end
         else
-            for object in periodic_objects
+            for object in (periodic_body_objects..., periodic_bond_objects...)
                 if object.object.plot isa Tuple
                     for plot in object.object.plot
                         delete!(ax, plot)
@@ -362,7 +462,8 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
                     delete!(ax, object.object.plot)
                 end
             end
-            empty!(periodic_objects)
+            empty!(periodic_body_objects)
+            empty!(periodic_bond_objects)
         end
     end
 
@@ -376,7 +477,7 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
     wait(screen)
 end
 
-function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol, <:NamedTuple}; show_box::Bool = true)
+function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol, <:NamedTuple}; show_box::Bool = true, bond_info = nothing)
     history = trajectories.history
     if isempty(history)
         error("Cannot render an empty trajectory.")
@@ -412,7 +513,11 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
         end
     end
 
-    objects = initialize_objects(scene, history[1], shape_info)
+    body_objects = initialize_objects(scene, history[1].bodies, shape_info)
+    bond_objects = []
+    if !isnothing(bond_info) && !isnothing(history[1].bonds)
+        bond_objects = initialize_objects(scene, history[1].bonds, bond_info, box)
+    end
 
     # Controls below the plot
     controls = GridLayout(fig[2, 1])
@@ -448,24 +553,34 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
     reset_view = Button(button_controls[1, 1], label = "Reset", width = 80, height = 30)
     Label(button_controls[1, 2], "Periodic view:")
     periodic_toggle = Toggle(button_controls[1, 3], active = false)
-    periodic_objects = []
+    periodic_body_objects = []
+    periodic_bond_objects = []
 
     on(reset_view.clicks) do _
         reset_camera!(periodic_toggle.active[])
     end
 
     on(frame_slider.value) do frame
-        update_objects!(objects, history[frame])
-        update_objects!(periodic_objects, history[frame])
+        update_objects!(body_objects, history[frame].bodies)
+        update_objects!(periodic_body_objects, history[frame].bodies)
+        if !isempty(bond_objects)
+            update_objects!(bond_objects, history[frame].bonds)
+            update_objects!(periodic_bond_objects, history[frame].bonds)
+        end
     end
 
     on(periodic_toggle.active) do active
         if active
             frame = frame_slider.value[]
-            append!(periodic_objects,
-                initialize_periodic_images!(scene, history[frame], shape_info, box))
+            append!(periodic_body_objects,
+                initialize_periodic_images!(scene, history[frame].bodies, shape_info, box))
+            if !isempty(bond_objects)
+                append!(periodic_bond_objects,
+                    initialize_objects(scene, history[frame].bonds, bond_info, box;
+                        offsets = get_periodic_offsets(box)))
+            end
         else
-            for object in periodic_objects
+            for object in (periodic_body_objects..., periodic_bond_objects...)
                 if object.object.plot isa Tuple
                     for plot in object.object.plot
                         delete!(scene, plot)
@@ -474,7 +589,8 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
                     delete!(scene, object.object.plot)
                 end
             end
-            empty!(periodic_objects)
+            empty!(periodic_body_objects)
+            empty!(periodic_bond_objects)
         end
     end
 

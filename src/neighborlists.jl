@@ -23,6 +23,32 @@ function FixedBondList(bonds::AbstractVector, box::Union{AbstractVector{<:Real},
 
     return FixedBondList{dim}(formatted_bonds, SVector{dim, Float64}(box))
 end
+
+function get_unique_bond_pairs(bonds::Vector{Tuple{Particle{dim}, Particle{dim}}}) where dim
+    bond_pairs = Tuple{Particle{dim}, Particle{dim}}[]
+
+    for (p1, p2) in bonds
+        if !any((q1 === p1 && q2 === p2) || (q1 === p2 && q2 === p1) for (q1, q2) in bond_pairs)
+            push!(bond_pairs, (p1, p2))
+        end
+    end
+
+    return bond_pairs
+end
+
+function get_unique_bond_pairs(bond_list::FixedBondList{dim}) where dim
+    bond_pairs = Tuple{Particle{dim}, Particle{dim}}[]
+
+    for (particle, neighbors) in bond_list.bonds
+        for neighbor in neighbors
+            push!(bond_pairs, (particle, neighbor))
+        end
+    end
+
+    return get_unique_bond_pairs(bond_pairs)
+end
+
+
 ###########################################################################################################################################
 # 
 ###########################################################################################################################################

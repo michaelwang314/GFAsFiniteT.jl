@@ -216,8 +216,8 @@ function run!()
     end
 
     # Set save interval
-    body_trajectories = Trajectories(bodies, 1000, box; start = num_steps - 1000 * 100)
-    particle_trajectories = Trajectories(get_particles(bodies), 1000, box; start = num_steps - 1000 * 100)
+    body_trajectories = Trajectories(bodies, 1000, box; tracked_bonds = get_unique_bond_pairs(hb_bond_list), start = num_steps - 1000 * 100)
+    particle_trajectories = Trajectories(get_particles(bodies), 1000, box; tracked_bonds = get_unique_bond_pairs(hb_bond_list), start = num_steps - 1000 * 100)
 
     # Run simulation
     run_simulation!(system, num_steps; trajectories = [body_trajectories, particle_trajectories])
@@ -262,14 +262,36 @@ function run!()
         edgecolor = :black,
         edgewidth = 1.5,
     )
-    Graphics.render!(body_trajectories, shape_info)
+    bond_info = merge(
+        Graphics.bond_entries(
+            [
+                (:eut, :wut),
+                (:edt, :wdt),
+                (:nlt, :slt),
+                (:nrt, :srt),
+            ];
+            color = :red,
+            linewidth = 2,
+        ),
+        Graphics.bond_entries(
+            [
+                (:eub, :wub),
+                (:edb, :wdb),
+                (:nlb, :slb),
+                (:nrb, :srb),
+            ];
+            color = :blue,
+            linewidth = 2,
+        ),
+    )
+    Graphics.render!(body_trajectories, shape_info; bond_info = bond_info)
 
     # Render all particles
     shape_info = merge(
         Graphics.shape_entries(
             [:eut, :edt, :nlt, :nrt, :wut, :wdt, :slt, :srt, :eub, :edb, :nlb, :nrb, :wub, :wdb, :slb, :srb],
-            Graphics.SphereShape(0.1);
-            color = :red,
+            Graphics.SphereShape(0.05);
+            color = :green,
         ),
         Graphics.shape_entries(
             :c,
@@ -277,7 +299,29 @@ function run!()
             color = :gray,
         ),
     )
-    Graphics.render!(particle_trajectories, shape_info)
+    bond_info = merge(
+        Graphics.bond_entries(
+            [
+                (:eut, :wut),
+                (:edt, :wdt),
+                (:nlt, :slt),
+                (:nrt, :srt),
+            ];
+            color = :red,
+            linewidth = 2,
+        ),
+        Graphics.bond_entries(
+            [
+                (:eub, :wub),
+                (:edb, :wdb),
+                (:nlb, :slb),
+                (:nrb, :srb),
+            ];
+            color = :blue,
+            linewidth = 2,
+        ),
+    )
+    Graphics.render!(particle_trajectories, shape_info; bond_info = bond_info)
 
     # Render rigid bodies as spheres
     shape_info = Graphics.shape_entries(
@@ -285,12 +329,34 @@ function run!()
         Graphics.SphereShape(a / 2);
         color = "#6F9FC6",
     )
-    Graphics.render!(body_trajectories, shape_info)
+    bond_info = merge(
+        Graphics.bond_entries(
+            [
+                (:eut, :wut),
+                (:edt, :wdt),
+                (:nlt, :slt),
+                (:nrt, :srt),
+            ];
+            color = :red,
+            linewidth = 2,
+        ),
+        Graphics.bond_entries(
+            [
+                (:eub, :wub),
+                (:edb, :wdb),
+                (:nlb, :slb),
+                (:nrb, :srb),
+            ];
+            color = :blue,
+            linewidth = 2,
+        ),
+    )
+    Graphics.render!(body_trajectories, shape_info; bond_info = bond_info)
 
     # Save, load, and render
     println("Saving, loading, and rendering...")
-    save_data(output * "test_system.jld2"; system = system, trajectories = body_trajectories)
-    data = load_data(output * "test_system.jld2")
+    save_data(output * "test_system_3D.jld2"; system = system, trajectories = body_trajectories)
+    data = load_data(output * "test_system_3D.jld2")
     system = data["system"]
     body_trajectories = data["trajectories"]
     run_simulation!(system, 100000; trajectories = body_trajectories)
@@ -299,13 +365,15 @@ function run!()
     println("Total steps: $(system.clock.total_steps)")
     println("Simulation time: $(system.clock.simulation_time)")
 
-    save_data(output * "test_trajectories.jld2"; trajectories = body_trajectories)
-    save_data(output * "test_shapes.jld2"; shape_info = shape_info)
-    save_data(output * "test_data.jld2"; trajectories = body_trajectories, shape_info = shape_info)
+    save_data(output * "test_trajectories_3D.jld2"; trajectories = body_trajectories)
+    save_data(output * "test_shape_info_3D.jld2"; shape_info = shape_info)
+    save_data(output * "test_bond_info_3D.jld2"; bond_info = bond_info)
+    save_data(output * "test_data_3D.jld2"; trajectories = body_trajectories, shape_info = shape_info, bond_info = bond_info)
 
-    data = load_data(output * "test_data.jld2")
+    data = load_data(output * "test_data_3D.jld2")
     body_trajectories = data["trajectories"]
     shape_info = data["shape_info"]
-    Graphics.render!(body_trajectories, shape_info)
+    bond_info = data["bond_info"]
+    Graphics.render!(body_trajectories, shape_info; bond_info = bond_info)
 end
 run!()
