@@ -1,2 +1,3 @@
 /Manifest*.toml
 TEST_OUTPUTS/
+*.code-workspace
