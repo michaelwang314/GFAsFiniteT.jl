@@ -201,14 +201,13 @@ function get_bond_points(
     offsets = [zero(SVector{dim, Float64})]
 ) where dim
     points = Point{dim, Float32}[]
-
     for offset in offsets
         for (p1, p2) in bonds
             r1 = SVector{dim, Float64}(p1.position)
             r2 = SVector{dim, Float64}(p2.position)
-            displacement = SVector{dim, Float64}(ntuple(
-                i -> wrap_displacement(r2[i] - r1[i], box[i]), dim
-            ))
+            displacement = SVector{dim, Float64}(
+                ntuple(i -> wrap_displacement(r2[i] - r1[i], box[i]), dim)
+            )
 
             # The minimum-image bond anchored at the first particle.
             push!(points, Point{dim, Float32}(Tuple(r1 + offset)))
@@ -236,13 +235,14 @@ function initialize_objects(
 ) where dim
     objects = []
     groups = []
-
     for (n, (p1, p2)) in enumerate(bonds)
         properties = get(bond_info, (p1.type, p2.type), nothing)
         if isnothing(properties)
             properties = get(bond_info, (p2.type, p1.type), nothing)
         end
-        isnothing(properties) && continue
+        if isnothing(properties)
+            continue
+        end
 
         group_index = findfirst(group -> isequal(group.properties, properties), groups)
         if isnothing(group_index)
@@ -298,17 +298,21 @@ function initialize_objects(ax, bodies::AbstractVector{<:AbstractBody{dim}}, sha
     groups = []
     for (n, body) in enumerate(bodies)
         properties = get(shape_info, body.type, nothing)
-        isnothing(properties) && continue
+        if isnothing(properties)
+            continue
+        end
 
         shape = properties.shape
         kwargs = Base.structdiff(properties, (; shape))
 
-        key = if shape isa PolyhedronShape
-            (typeof(shape), shape.vertices, shape.faces, kwargs)
-        elseif shape isa PolygonShape
-            (typeof(shape), shape.vertices, kwargs)
-        else
-            (typeof(shape), shape.radius, kwargs)
+        key = begin
+            if shape isa PolyhedronShape
+                (typeof(shape), shape.vertices, shape.faces, kwargs)
+            elseif shape isa PolygonShape
+                (typeof(shape), shape.vertices, kwargs)
+            else
+                (typeof(shape), shape.radius, kwargs)
+            end
         end
 
         group_index = findfirst(group -> isequal(group.key, key), groups)
@@ -344,8 +348,9 @@ end
 function get_periodic_offsets(box::SVector{dim, Float64}) where dim
     offsets = SVector{dim, Float64}[]
     for indices in CartesianIndices(ntuple(_ -> -1 : 1, dim))
-        iszero(indices) && continue
-        push!(offsets, SVector{dim, Float64}(ntuple(i -> indices[i] * box[i], dim)))
+        if !iszero(indices)
+            push!(offsets, SVector{dim, Float64}(ntuple(i -> indices[i] * box[i], dim)))
+        end
     end
 
     return offsets
@@ -356,12 +361,15 @@ function initialize_periodic_images!(ax, bodies::Vector{<:AbstractBody{dim}}, sh
 end
 
 function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol, <:NamedTuple}; show_box::Bool = true, bond_info = nothing)
+    # 1. Input data and validation
     history = trajectories.history
     if isempty(history)
         error("Cannot render an empty trajectory.")
     end
     box = trajectories.box
+    render_bonds = !isnothing(bond_info) && !isnothing(history[1].bonds)
 
+    # 2. Initialize figure, axes, and controls
     fig = Figure()
     ax = Axis(fig[1, 1], aspect = DataAspect(), xgridvisible = false, ygridvisible = false)
     deregister_interaction!(ax, :rectanglezoom)
@@ -378,12 +386,6 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
             color = :black,
             linewidth = 2
         )
-    end
-
-    body_objects = initialize_objects(ax, history[1].bodies, shape_info)
-    bond_objects = []
-    if !isnothing(bond_info) && !isnothing(history[1].bonds)
-        bond_objects = initialize_objects(ax, history[1].bonds, bond_info, box)
     end
 
     # Controls below the plot
@@ -417,26 +419,25 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
     )
 
     button_controls = GridLayout(controls[2, 1], colgap = 10)
-    reset_view = Button(button_controls[1, 1], label = "Reset", width = 80, height = 30)
+    reset_view = Button(button_controls[1, 1], label = "Reset Camera", width = 80, height = 30)
     Label(button_controls[1, 2], "Periodic view:")
     periodic_toggle = Toggle(button_controls[1, 3], active = false)
+
+    # 3. Initialize graphical objects
+    body_objects = initialize_objects(ax, history[1].bodies, shape_info)
+    bond_objects = []
+    if render_bonds
+        bond_objects = initialize_objects(ax, history[1].bonds, bond_info, box)
+    end
+
     periodic_body_objects = []
     periodic_bond_objects = []
 
-    on(reset_view.clicks) do _
-        if periodic_toggle.active[]
-            xlims!(ax, -box[1], 2 * box[1])
-            ylims!(ax, -box[2], 2 * box[2])
-        else
-            xlims!(ax, 0, box[1])
-            ylims!(ax, 0, box[2])
-        end
-    end
-
+    # 4. Register interactive callbacks
     on(frame_slider.value) do frame
         update_objects!(body_objects, history[frame].bodies)
         update_objects!(periodic_body_objects, history[frame].bodies)
-        if !isempty(bond_objects)
+        if render_bonds
             update_objects!(bond_objects, history[frame].bonds)
             update_objects!(periodic_bond_objects, history[frame].bonds)
         end
@@ -447,7 +448,7 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
             frame = frame_slider.value[]
             append!(periodic_body_objects,
                 initialize_periodic_images!(ax, history[frame].bodies, shape_info, box))
-            if !isempty(bond_objects)
+            if render_bonds
                 append!(periodic_bond_objects,
                     initialize_objects(ax, history[frame].bonds, bond_info, box;
                         offsets = get_periodic_offsets(box)))
@@ -467,6 +468,17 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
         end
     end
 
+    on(reset_view.clicks) do _
+        if periodic_toggle.active[]
+            xlims!(ax, -box[1], 2 * box[1])
+            ylims!(ax, -box[2], 2 * box[2])
+        else
+            xlims!(ax, 0, box[1])
+            ylims!(ax, 0, box[2])
+        end
+    end
+
+    # 5. Display
     println("Rendering initial frame...")
     screen = GLMakie.Screen(visible = false)
     display(screen, fig)
@@ -478,12 +490,15 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
 end
 
 function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol, <:NamedTuple}; show_box::Bool = true, bond_info = nothing)
+    # 1. Input data and validation
     history = trajectories.history
     if isempty(history)
         error("Cannot render an empty trajectory.")
     end
     box = trajectories.box
+    render_bonds = !isnothing(bond_info) && !isnothing(history[1].bonds)
 
+    # 2. Initialize figure, axes, and controls
     fig = Figure()
     ax = LScene(fig[1, 1], show_axis = false)
     scene = ax.scene
@@ -513,12 +528,6 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
         end
     end
 
-    body_objects = initialize_objects(scene, history[1].bodies, shape_info)
-    bond_objects = []
-    if !isnothing(bond_info) && !isnothing(history[1].bonds)
-        bond_objects = initialize_objects(scene, history[1].bonds, bond_info, box)
-    end
-
     # Controls below the plot
     controls = GridLayout(fig[2, 1])
     controls.tellwidth = false
@@ -550,20 +559,25 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
     )
 
     button_controls = GridLayout(controls[2, 1], colgap = 10)
-    reset_view = Button(button_controls[1, 1], label = "Reset", width = 80, height = 30)
+    reset_view = Button(button_controls[1, 1], label = "Reset Camera", width = 80, height = 30)
     Label(button_controls[1, 2], "Periodic view:")
     periodic_toggle = Toggle(button_controls[1, 3], active = false)
+
+    # 3. Initialize graphical objects
+    body_objects = initialize_objects(scene, history[1].bodies, shape_info)
+    bond_objects = []
+    if render_bonds
+        bond_objects = initialize_objects(scene, history[1].bonds, bond_info, box)
+    end
+
     periodic_body_objects = []
     periodic_bond_objects = []
 
-    on(reset_view.clicks) do _
-        reset_camera!(periodic_toggle.active[])
-    end
-
+    # 4. Register interactive callbacks
     on(frame_slider.value) do frame
         update_objects!(body_objects, history[frame].bodies)
         update_objects!(periodic_body_objects, history[frame].bodies)
-        if !isempty(bond_objects)
+        if render_bonds
             update_objects!(bond_objects, history[frame].bonds)
             update_objects!(periodic_bond_objects, history[frame].bonds)
         end
@@ -574,7 +588,7 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
             frame = frame_slider.value[]
             append!(periodic_body_objects,
                 initialize_periodic_images!(scene, history[frame].bodies, shape_info, box))
-            if !isempty(bond_objects)
+            if render_bonds
                 append!(periodic_bond_objects,
                     initialize_objects(scene, history[frame].bonds, bond_info, box;
                         offsets = get_periodic_offsets(box)))
@@ -594,6 +608,11 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
         end
     end
 
+    on(reset_view.clicks) do _
+        reset_camera!(periodic_toggle.active[])
+    end
+
+    # 5. Display
     println("Rendering initial frame...")
     screen = GLMakie.Screen(visible = false)
     display(screen, fig)

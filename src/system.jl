@@ -137,9 +137,9 @@ function Trajectories(
     tracked_bonds::Union{Nothing, FixedBondList{dim}, Vector{Tuple{Particle{dim}, Particle{dim}}}} = nothing,
     start::Int64 = 1
 ) where {dim, BodyType <: AbstractBody{dim}}
-    length(box) == dim || throw(DimensionMismatch(
-        "Box dimension $(length(box)) does not match body dimension $dim."
-    ))
+    if length(box) != dim
+        throw(DimensionMismatch("Box dimension $(length(box)) does not match body dimension $dim."))
+    end
 
     if !isnothing(tracked_bonds)
         tracked_bonds = get_unique_bond_pairs(tracked_bonds)
@@ -151,10 +151,9 @@ function Trajectories(
             Union{Nothing, Vector{Tuple{Particle{dim}, Particle{dim}}}}
         }
     }
-
     history = Snapshot[]
 
-    return Trajectories(
+    return Trajectories{dim, BodyType}(
         tracked_bodies,
         tracked_bonds,
         history,

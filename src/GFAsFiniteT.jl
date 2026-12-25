@@ -18,7 +18,7 @@ module GFAsFiniteT
            compute_forces!
 
     export AbstractExternalForce, 
-           ConstantForce
+           ConstantForce, HarmonicTrap
 
     export AbstractIntegrator, 
            Brownian, 

@@ -305,7 +305,7 @@ function run!()
 
     # Save, load, and render
     println("Saving, loading, and rendering...")
-    save_data(output * "test_system_2D.jld2"; system = system, trajectories = body_trajectories)
+    save_data(output * "test_system_2D.jld2"; overwrite = false, system = system, trajectories = body_trajectories)
     data = load_data(output * "test_system_2D.jld2")
     system = data["system"]
     body_trajectories = data["trajectories"]
@@ -315,10 +315,10 @@ function run!()
     println("Total steps: $(system.clock.total_steps)")
     println("Simulation time: $(system.clock.simulation_time)")
 
-    save_data(output * "test_trajectories_2D.jld2"; trajectories = body_trajectories)
-    save_data(output * "test_shape_info_2D.jld2"; shape_info = shape_info)
-    save_data(output * "test_bond_info_2D.jld2"; bond_info = bond_info)
-    save_data(output * "test_data_2D.jld2"; trajectories = body_trajectories, shape_info = shape_info, bond_info = bond_info)
+    save_data(output * "test_trajectories_2D.jld2"; overwrite = false, trajectories = body_trajectories)
+    save_data(output * "test_shape_info_2D.jld2"; overwrite = false, shape_info = shape_info)
+    save_data(output * "test_bond_info_2D.jld2"; overwrite = false, bond_info = bond_info)
+    save_data(output * "test_data_2D.jld2"; overwrite = false, trajectories = body_trajectories, shape_info = shape_info, bond_info = bond_info)
 
     data = load_data(output * "test_data_2D.jld2")
     body_trajectories = data["trajectories"]
