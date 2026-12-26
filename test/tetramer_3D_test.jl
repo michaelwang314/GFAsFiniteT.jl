@@ -139,7 +139,7 @@ function run!()
             p1 = get_particle(subunits[1, j], type1)
             p2 = get_particle(subunits[2, j], type2)
 
-            push!(hb_bonds, (p1, p2), (p2, p1))
+            push!(hb_bonds, (p1, p2))
         end
     end
 
@@ -148,7 +148,7 @@ function run!()
             p1 = get_particle(subunits[i, 1], type1)
             p2 = get_particle(subunits[i, 2], type2)
 
-            push!(hb_bonds, (p1, p2), (p2, p1))
+            push!(hb_bonds, (p1, p2))
         end
     end
 

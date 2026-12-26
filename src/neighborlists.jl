@@ -9,24 +9,39 @@ struct FixedBondList{dim} <: AbstractNeighborList{dim}
     box::SVector{dim, Float64}
 end
 
-function FixedBondList(bonds::AbstractVector, box::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}})
-    dim = length(box)
+function FixedBondList(pairs::AbstractVector, box::Union{AbstractVector{<:Real}, Tuple{Vararg{Real}}})
+    if isempty(pairs)
+        throw(ArgumentError("Bond list cannot be empty."))
+    end
+    dim = length(first(pairs)[1].position)
+    if length(box) != dim
+        throw(DimensionMismatch("Box dimension $(length(box)) does not match particle dimension $dim."))
+    end
 
-    formatted_bonds = Tuple{Particle{dim}, Vector{Particle{dim}}}[]
-    for (particle, neighbors) in bonds
-        if neighbors isa Particle{dim}
-            push!(formatted_bonds, (particle, [neighbors]))
-        else
-            push!(formatted_bonds, (particle, Vector{Particle{dim}}(neighbors)))
+    bonds = Tuple{Particle{dim}, Vector{Particle{dim}}}[]
+    for (p1, neighbors) in pairs
+        for p2 in (neighbors isa Particle ? (neighbors,) : neighbors)
+            if p1 === p2 
+                throw(ArgumentError("A particle cannot be bonded to itself."))
+            end
+
+            for (particle, neighbor) in ((p1, p2), (p2, p1))
+                index = findfirst(entry -> entry[1] === particle, bonds)
+
+                if isnothing(index)
+                    push!(bonds, (particle, Particle{dim}[neighbor]))
+                elseif !any(p -> p === neighbor, bonds[index][2])
+                    push!(bonds[index][2], neighbor)
+                end
+            end
         end
     end
 
-    return FixedBondList{dim}(formatted_bonds, SVector{dim, Float64}(box))
+    return FixedBondList{dim}(bonds, SVector{dim, Float64}(box))
 end
 
 function get_unique_bond_pairs(bonds::Vector{Tuple{Particle{dim}, Particle{dim}}}) where dim
     bond_pairs = Tuple{Particle{dim}, Particle{dim}}[]
-
     for (p1, p2) in bonds
         if !any((q1 === p1 && q2 === p2) || (q1 === p2 && q2 === p1) for (q1, q2) in bond_pairs)
             push!(bond_pairs, (p1, p2))
@@ -38,7 +53,6 @@ end
 
 function get_unique_bond_pairs(bond_list::FixedBondList{dim}) where dim
     bond_pairs = Tuple{Particle{dim}, Particle{dim}}[]
-
     for (particle, neighbors) in bond_list.bonds
         for neighbor in neighbors
             push!(bond_pairs, (particle, neighbor))
