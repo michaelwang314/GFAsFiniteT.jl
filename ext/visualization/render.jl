@@ -419,7 +419,7 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
     )
 
     button_controls = GridLayout(controls[2, 1], colgap = 10)
-    reset_view = Button(button_controls[1, 1], label = "Reset Camera", width = 80, height = 30)
+    reset_view = Button(button_controls[1, 1], label = "Reset Camera", height = 30)
     Label(button_controls[1, 2], "Periodic view:")
     periodic_toggle = Toggle(button_controls[1, 3], active = false)
 
@@ -444,6 +444,8 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
     end
 
     on(periodic_toggle.active) do active
+        current_limits = ax.finallimits[]
+
         if active
             frame = frame_slider.value[]
             append!(periodic_body_objects,
@@ -466,6 +468,11 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
             empty!(periodic_body_objects)
             empty!(periodic_bond_objects)
         end
+
+        xlims!(ax, current_limits.origin[1],
+            current_limits.origin[1] + current_limits.widths[1])
+        ylims!(ax, current_limits.origin[2],
+            current_limits.origin[2] + current_limits.widths[2])
     end
 
     on(reset_view.clicks) do _
@@ -559,7 +566,7 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
     )
 
     button_controls = GridLayout(controls[2, 1], colgap = 10)
-    reset_view = Button(button_controls[1, 1], label = "Reset Camera", width = 80, height = 30)
+    reset_view = Button(button_controls[1, 1], label = "Reset Camera", height = 30)
     Label(button_controls[1, 2], "Periodic view:")
     periodic_toggle = Toggle(button_controls[1, 3], active = false)
 
