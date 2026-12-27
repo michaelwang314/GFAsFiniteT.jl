@@ -1,3 +1,16 @@
+const EXPORT_PX_PER_UNIT = 2
+
+function choose_export_filename(extension::String)
+    filename = NativeFileDialog.save_file(; filterlist = extension)
+    if isnothing(filename) || isempty(filename)
+        return nothing
+    end
+    if lowercase(splitext(filename)[2]) != "." * extension
+        filename *= "." * extension
+    end
+    return filename
+end
+
 get_center(body::Particle) = body.position
 get_center(body::RigidBody) = body.centroid
 
@@ -360,42 +373,34 @@ function initialize_periodic_images!(ax, bodies::Vector{<:AbstractBody{dim}}, sh
     return initialize_objects(ax, bodies, shape_info; offsets = get_periodic_offsets(box))
 end
 
-function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol, <:NamedTuple}; show_box::Bool = true, bond_info = nothing)
-    # 1. Input data and validation
-    history = trajectories.history
-    if isempty(history)
-        error("Cannot render an empty trajectory.")
+# Draw simulation box boundaries in 2D and 3D.
+function draw_simulation_box!(ax, box::SVector{2, Float64})
+    lines!(ax,
+        [0, box[1], box[1], 0, 0],
+        [0, 0, box[2], box[2], 0];
+        color = :black, linewidth = 2)
+end
+
+function draw_simulation_box!(scene, box::SVector{3, Float64})
+    for i in 0 : 1, j in 0 : 1
+        lines!(scene, [0, box[1]], [i * box[2], i * box[2]], [j * box[3], j * box[3]];
+            color = :black, linewidth = 2)
+        lines!(scene, [i * box[1], i * box[1]], [0, box[2]], [j * box[3], j * box[3]];
+            color = :black, linewidth = 2)
+        lines!(scene, [i * box[1], i * box[1]], [j * box[2], j * box[2]], [0, box[3]];
+            color = :black, linewidth = 2)
     end
-    box = trajectories.box
-    render_bonds = !isnothing(bond_info) && !isnothing(history[1].bonds)
+end
 
-    # 2. Initialize figure, axes, and controls
-    fig = Figure()
-    ax = Axis(fig[1, 1], aspect = DataAspect(), xgridvisible = false, ygridvisible = false)
-    deregister_interaction!(ax, :rectanglezoom)
-    ax.panbutton = Mouse.left
-
-    xlims!(ax, 0, box[1])
-    ylims!(ax, 0, box[2])
-
-    if show_box
-        lines!(
-            ax,
-            [0, box[1], box[1], 0, 0],
-            [0, 0, box[2], box[2], 0],
-            color = :black,
-            linewidth = 2
-        )
-    end
-
-    # Controls below the plot
-    controls = GridLayout(fig[2, 1])
+function create_controls(fig, num_frames, start_step, step_period)
+    # Controls below the plot, with extra separation from the simulation view
+    controls = GridLayout(fig[2, 1], rowgap = 12)
     controls.tellwidth = false
-    colsize!(controls, 1, Relative(0.75))
+    rowgap!(fig.layout, 18)
 
     frame_slider = Slider(
         controls[1, 1],
-        range = 1 : length(history),
+        range = 1 : num_frames,
         startvalue = 1,
         linewidth = 20,
         height = 35,
@@ -403,7 +408,7 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
     )
 
     step_label = lift(frame_slider.value) do frame
-        step = trajectories.start + (frame - 1) * trajectories.period
+        step = start_step + (frame - 1) * step_period
         "Step: $step"
     end
 
@@ -418,15 +423,76 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
         color = :black
     )
 
-    button_controls = GridLayout(controls[2, 1], colgap = 10)
-    reset_view = Button(button_controls[1, 1], label = "Reset Camera", height = 30)
-    Label(button_controls[1, 2], "Periodic view:")
-    periodic_toggle = Toggle(button_controls[1, 3], active = false)
+    # Three outlined groups: view, playback, and export
+    control_groups = GridLayout(controls[2, 1], colgap = 12)
+
+    for i in 1 : 3
+        Box(control_groups[1, i], color = :transparent,
+            strokecolor = :gray70, strokewidth = 1,
+            tellwidth = false, tellheight = false)
+    end
+
+    view_controls = GridLayout(control_groups[1, 1],
+        colgap = 8, alignmode = Outside(10))
+    reset_view = Button(view_controls[1, 1], label = "Reset Camera", height = 30)
+    Label(view_controls[1, 2], "Periodic view:")
+    periodic_toggle = Toggle(view_controls[1, 3], active = false)
+
+    playback_controls = GridLayout(control_groups[1, 2],
+        colgap = 8, alignmode = Outside(10))
+    play_button = Button(playback_controls[1, 1],
+        label = "Play", width = 90, height = 30)
+    Label(playback_controls[1, 2], "FPS:")
+    fps_input = Textbox(playback_controls[1, 3],
+        stored_string = "30", width = 55)
+
+    export_controls = GridLayout(control_groups[1, 3],
+        colgap = 8, alignmode = Outside(10))
+    save_snapshot = Button(export_controls[1, 1],
+        label = "Save Snapshot", height = 30)
+    save_movie = Button(export_controls[1, 2],
+        label = "Save Movie", height = 30)
+
+    return (
+        frame_slider,
+        reset_view,
+        periodic_toggle,
+        play_button,
+        fps_input,
+        save_snapshot,
+        save_movie
+    )
+end
+
+function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol, <:NamedTuple}; show_box::Bool = true, bond_info = nothing)
+    # 1. Input data and validation
+    history = trajectories.history
+    if isempty(history)
+        error("Cannot render an empty trajectory.")
+    end
+    box = trajectories.box
+    show_bonds = !isnothing(bond_info) && !isnothing(history[1].bonds)
+
+    # 2. Initialize figure, axes, and controls
+    fig = Figure(size = (1150, 720))
+    ax = Axis(fig[1, 1], aspect = DataAspect(), xgridvisible = false, ygridvisible = false)
+    deregister_interaction!(ax, :rectanglezoom)
+    ax.panbutton = Mouse.left
+
+    xlims!(ax, 0, box[1])
+    ylims!(ax, 0, box[2])
+
+    if show_box
+        draw_simulation_box!(ax, box)
+    end
+
+    frame_slider, reset_view, periodic_toggle, play_button, fps_input, save_snapshot, save_movie =
+        create_controls(fig, length(history), trajectories.start, trajectories.period)
 
     # 3. Initialize graphical objects
     body_objects = initialize_objects(ax, history[1].bodies, shape_info)
     bond_objects = []
-    if render_bonds
+    if show_bonds
         bond_objects = initialize_objects(ax, history[1].bonds, bond_info, box)
     end
 
@@ -434,10 +500,47 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
     periodic_bond_objects = []
 
     # 4. Register interactive callbacks
+    playing = Ref(false)
+    playback_id = Ref(0)
+    fps = Ref(30.0)
+
+    on(fps_input.stored_string) do value
+        new_fps = tryparse(Float64, value)
+        if !isnothing(new_fps) && isfinite(new_fps) && new_fps > 0
+            fps[] = new_fps
+        else
+            @warn "FPS must be a positive finite number."
+        end
+    end
+
+    on(play_button.clicks) do _
+        if playing[]
+            playing[] = false
+            playback_id[] += 1
+            play_button.label[] = "Play"
+        else
+            playing[] = true
+            playback_id[] += 1
+            current_id = playback_id[]
+            play_button.label[] = "Pause"
+
+            @async begin
+                while playing[] && playback_id[] == current_id
+                    sleep(1 / fps[])
+                    if !playing[] || playback_id[] != current_id
+                        break
+                    end
+                    next_frame = mod1(frame_slider.value[] + 1, length(history))
+                    set_close_to!(frame_slider, next_frame)
+                end
+            end
+        end
+    end
+
     on(frame_slider.value) do frame
         update_objects!(body_objects, history[frame].bodies)
         update_objects!(periodic_body_objects, history[frame].bodies)
-        if render_bonds
+        if show_bonds
             update_objects!(bond_objects, history[frame].bonds)
             update_objects!(periodic_bond_objects, history[frame].bonds)
         end
@@ -450,7 +553,7 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
             frame = frame_slider.value[]
             append!(periodic_body_objects,
                 initialize_periodic_images!(ax, history[frame].bodies, shape_info, box))
-            if render_bonds
+            if show_bonds
                 append!(periodic_bond_objects,
                     initialize_objects(ax, history[frame].bonds, bond_info, box;
                         offsets = get_periodic_offsets(box)))
@@ -485,8 +588,111 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
         end
     end
 
+    # Export using a separate figure without the interactive controls.
+    exporting = Ref(false)
+
+    function initialize_export(frame)
+        export_size = Tuple(round.(Int, widths(ax.scene.viewport[])))
+        export_fig = Figure(size = export_size)
+        export_ax = Axis(export_fig[1, 1], aspect = DataAspect(),
+            xgridvisible = false, ygridvisible = false)
+
+        # Remove axes decorations so the exported image contains only the view.
+        hidedecorations!(export_ax)
+        hidespines!(export_ax)
+        export_fig.layout.alignmode = Outside(0)
+
+        current_limits = ax.finallimits[]
+        xlims!(export_ax, current_limits.origin[1],
+            current_limits.origin[1] + current_limits.widths[1])
+        ylims!(export_ax, current_limits.origin[2],
+            current_limits.origin[2] + current_limits.widths[2])
+
+        if show_box
+            draw_simulation_box!(export_ax, box)
+        end
+
+        export_bodies = initialize_objects(export_ax, history[frame].bodies, shape_info)
+        export_bonds = show_bonds ?
+            initialize_objects(export_ax, history[frame].bonds, bond_info, box) : []
+
+        export_periodic_bodies = []
+        export_periodic_bonds = []
+        if periodic_toggle.active[]
+            export_periodic_bodies = initialize_periodic_images!(
+                export_ax, history[frame].bodies, shape_info, box)
+            if show_bonds
+                export_periodic_bonds = initialize_objects(
+                    export_ax, history[frame].bonds, bond_info, box;
+                    offsets = get_periodic_offsets(box))
+            end
+        end
+
+        function update_export_frame!(next_frame)
+            update_objects!(export_bodies, history[next_frame].bodies)
+            update_objects!(export_periodic_bodies, history[next_frame].bodies)
+            if show_bonds
+                update_objects!(export_bonds, history[next_frame].bonds)
+                update_objects!(export_periodic_bonds, history[next_frame].bonds)
+            end
+        end
+
+        return export_fig, update_export_frame!
+    end
+
+    on(save_snapshot.clicks) do _
+        if exporting[]
+            return
+        end
+        filename = choose_export_filename("png")
+        if isnothing(filename)
+            return
+        end
+        exporting[] = true
+        @async begin
+            try
+                frame = frame_slider.value[]
+                export_fig, _ = initialize_export(frame)
+                save(filename, export_fig; px_per_unit = EXPORT_PX_PER_UNIT)
+                println("Saved snapshot: $filename")
+            catch err
+                @error "Failed to save snapshot" exception = (err, catch_backtrace())
+            finally
+                exporting[] = false
+            end
+        end
+    end
+
+    on(save_movie.clicks) do _
+        if exporting[]
+            return
+        end
+        filename = choose_export_filename("mp4")
+        if isnothing(filename)
+            return
+        end
+        exporting[] = true
+        playing[] = false
+        playback_id[] += 1
+        play_button.label[] = "Play"
+        @async begin
+            try
+                export_fig, update_export_frame! = initialize_export(1)
+                record(export_fig, filename, 1:length(history);
+                    framerate = round(Int, fps[]), px_per_unit = EXPORT_PX_PER_UNIT) do frame
+                    update_export_frame!(frame)
+                end
+                println("Saved movie: $filename")
+            catch err
+                @error "Failed to save movie" exception = (err, catch_backtrace())
+            finally
+                exporting[] = false
+            end
+        end
+    end
+
     # 5. Display
-    println("Rendering initial frame...")
+    println("Rendering...")
     screen = GLMakie.Screen(visible = false)
     display(screen, fig)
 
@@ -503,77 +709,37 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
         error("Cannot render an empty trajectory.")
     end
     box = trajectories.box
-    render_bonds = !isnothing(bond_info) && !isnothing(history[1].bonds)
+    show_bonds = !isnothing(bond_info) && !isnothing(history[1].bonds)
 
     # 2. Initialize figure, axes, and controls
-    fig = Figure()
+    fig = Figure(size = (1150, 720))
     ax = LScene(fig[1, 1], show_axis = false)
     scene = ax.scene
     cam3d!(scene; zoom_shift_lookat = true)
 
-    center = Point3f(box[1] / 2, box[2] / 2, box[3] / 2)
-    distance = maximum(box)
+    box_center = Point3f(box[1] / 2, box[2] / 2, box[3] / 2)
+    box_extent = maximum(box)
     up = Vec3f(0, 0, 1)
 
     function reset_camera!(periodic)
         scale = periodic ? 3.0 : 1.0
-        eye = Point3f(center .+ scale * distance .* Vec3f(1.5, -2.0, 1.2))
-        update_cam!(scene, eye, center, up)
+        eye = Point3f(box_center .+ scale * box_extent .* Vec3f(1.5, -2.0, 1.2))
+        update_cam!(scene, eye, box_center, up)
     end
 
     reset_camera!(false)
 
     if show_box
-        # Draw the 12 edges of the simulation box
-        for i in 0 : 1, j in 0 : 1
-            lines!(scene, [0, box[1]], [i * box[2], i * box[2]], [j * box[3], j * box[3]];
-                color = :black, linewidth = 2)
-            lines!(scene, [i * box[1], i * box[1]], [0, box[2]], [j * box[3], j * box[3]];
-                color = :black, linewidth = 2)
-            lines!(scene, [i * box[1], i * box[1]], [j * box[2], j * box[2]], [0, box[3]];
-                color = :black, linewidth = 2)
-        end
+        draw_simulation_box!(scene, box)
     end
 
-    # Controls below the plot
-    controls = GridLayout(fig[2, 1])
-    controls.tellwidth = false
-    colsize!(controls, 1, Relative(0.75))
-
-    frame_slider = Slider(
-        controls[1, 1],
-        range = 1 : length(history),
-        startvalue = 1,
-        linewidth = 20,
-        height = 35,
-        tellwidth = false
-    )
-
-    step_label = lift(frame_slider.value) do frame
-        step = trajectories.start + (frame - 1) * trajectories.period
-        "Step: $step"
-    end
-
-    Label(
-        controls[1, 1],
-        step_label,
-        halign = :center,
-        valign = :center,
-        tellwidth = false,
-        tellheight = false,
-        fontsize = 14,
-        color = :black
-    )
-
-    button_controls = GridLayout(controls[2, 1], colgap = 10)
-    reset_view = Button(button_controls[1, 1], label = "Reset Camera", height = 30)
-    Label(button_controls[1, 2], "Periodic view:")
-    periodic_toggle = Toggle(button_controls[1, 3], active = false)
+    frame_slider, reset_view, periodic_toggle, play_button, fps_input, save_snapshot, save_movie =
+        create_controls(fig, length(history), trajectories.start, trajectories.period)
 
     # 3. Initialize graphical objects
     body_objects = initialize_objects(scene, history[1].bodies, shape_info)
     bond_objects = []
-    if render_bonds
+    if show_bonds
         bond_objects = initialize_objects(scene, history[1].bonds, bond_info, box)
     end
 
@@ -581,10 +747,47 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
     periodic_bond_objects = []
 
     # 4. Register interactive callbacks
+    playing = Ref(false)
+    playback_id = Ref(0)
+    fps = Ref(30.0)
+
+    on(fps_input.stored_string) do value
+        new_fps = tryparse(Float64, value)
+        if !isnothing(new_fps) && isfinite(new_fps) && new_fps > 0
+            fps[] = new_fps
+        else
+            @warn "FPS must be a positive finite number."
+        end
+    end
+
+    on(play_button.clicks) do _
+        if playing[]
+            playing[] = false
+            playback_id[] += 1
+            play_button.label[] = "Play"
+        else
+            playing[] = true
+            playback_id[] += 1
+            current_id = playback_id[]
+            play_button.label[] = "Pause"
+
+            @async begin
+                while playing[] && playback_id[] == current_id
+                    sleep(1 / fps[])
+                    if !playing[] || playback_id[] != current_id
+                        break
+                    end
+                    next_frame = mod1(frame_slider.value[] + 1, length(history))
+                    set_close_to!(frame_slider, next_frame)
+                end
+            end
+        end
+    end
+
     on(frame_slider.value) do frame
         update_objects!(body_objects, history[frame].bodies)
         update_objects!(periodic_body_objects, history[frame].bodies)
-        if render_bonds
+        if show_bonds
             update_objects!(bond_objects, history[frame].bonds)
             update_objects!(periodic_bond_objects, history[frame].bonds)
         end
@@ -595,7 +798,7 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
             frame = frame_slider.value[]
             append!(periodic_body_objects,
                 initialize_periodic_images!(scene, history[frame].bodies, shape_info, box))
-            if render_bonds
+            if show_bonds
                 append!(periodic_bond_objects,
                     initialize_objects(scene, history[frame].bonds, bond_info, box;
                         offsets = get_periodic_offsets(box)))
@@ -619,8 +822,127 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
         reset_camera!(periodic_toggle.active[])
     end
 
+    # Export using a separate figure without the interactive controls.
+    exporting = Ref(false)
+
+    function initialize_export(frame)
+        export_size = Tuple(round.(Int, widths(scene.viewport[])))
+        export_fig = Figure(size = export_size)
+        # Disable automatic centering on the export scene. Otherwise Makie's
+        # display/recording initialization can replace the selected camera.
+        export_ax = LScene(export_fig[1, 1], show_axis = false,
+            scenekw = (center = false,))
+        export_scene = export_ax.scene
+        cam3d!(export_scene; zoom_shift_lookat = true, center = false)
+
+        # The camera must be copied AFTER the export scene has a valid viewport.
+        # Otherwise GLMakie can reset it during the first render.
+        source_camera = cameracontrols(scene)
+        export_camera = cameracontrols(export_scene)
+        export_camera.fov[] = source_camera.fov[]
+        export_camera.near[] = source_camera.near[]
+        export_camera.far[] = source_camera.far[]
+
+        if show_box
+            draw_simulation_box!(export_scene, box)
+        end
+
+        export_bodies = initialize_objects(export_scene, history[frame].bodies, shape_info)
+        export_bonds = show_bonds ?
+            initialize_objects(export_scene, history[frame].bonds, bond_info, box) : []
+
+        export_periodic_bodies = []
+        export_periodic_bonds = []
+        if periodic_toggle.active[]
+            export_periodic_bodies = initialize_periodic_images!(
+                export_scene, history[frame].bodies, shape_info, box)
+            if show_bonds
+                export_periodic_bonds = initialize_objects(
+                    export_scene, history[frame].bonds, bond_info, box;
+                    offsets = get_periodic_offsets(box))
+            end
+        end
+
+        function update_export_frame!(next_frame)
+            update_objects!(export_bodies, history[next_frame].bodies)
+            update_objects!(export_periodic_bodies, history[next_frame].bodies)
+            if show_bonds
+                update_objects!(export_bonds, history[next_frame].bonds)
+                update_objects!(export_periodic_bonds, history[next_frame].bonds)
+            end
+        end
+
+        # Initialize the export scene before copying the interactive camera.
+        # This prevents the initial GLMakie render from resetting the camera.
+        export_screen = GLMakie.Screen(visible = false, px_per_unit = EXPORT_PX_PER_UNIT)
+        display(export_screen, export_fig)
+        GLMakie.colorbuffer(export_screen)
+
+        # Apply the exact interactive camera pose after the initial render.
+        update_cam!(export_scene, source_camera.eyeposition[],
+            source_camera.lookat[], source_camera.upvector[])
+        export_camera.settings.center[] = false
+        return export_fig, export_screen, update_export_frame!
+    end
+
+    on(save_snapshot.clicks) do _
+        if exporting[]
+            return
+        end
+        filename = choose_export_filename("png")
+        if isnothing(filename)
+            return
+        end
+        exporting[] = true
+        @async begin
+            try
+                frame = frame_slider.value[]
+                _, export_screen, _ = initialize_export(frame)
+                # Capture the initialized screen, avoiding a second camera reset.
+                save(filename, GLMakie.colorbuffer(export_screen))
+                println("Saved snapshot: $filename")
+            catch err
+                @error "Failed to save snapshot" exception = (err, catch_backtrace())
+            finally
+                exporting[] = false
+            end
+        end
+    end
+
+    on(save_movie.clicks) do _
+        if exporting[]
+            return
+        end
+        filename = choose_export_filename("mp4")
+        if isnothing(filename)
+            return
+        end
+        exporting[] = true
+        playing[] = false
+        playback_id[] += 1
+        play_button.label[] = "Play"
+        @async begin
+            try
+                export_fig, _, update_export_frame! = initialize_export(1)
+                # VideoStream normally calls update_state_before_display!, which
+                # recenters 3D scenes. Skip this implicit reset when recording.
+                # Makie uses its bundled FFMPEG_jll encoder automatically.
+                record(export_fig, filename, eachindex(history);
+                    framerate = round(Int, fps[]), update = false,
+                    px_per_unit = EXPORT_PX_PER_UNIT) do frame
+                    update_export_frame!(frame)
+                end
+                println("Saved movie: $filename")
+            catch err
+                @error "Failed to save movie" exception = (err, catch_backtrace())
+            finally
+                exporting[] = false
+            end
+        end
+    end
+
     # 5. Display
-    println("Rendering initial frame...")
+    println("Rendering...")
     screen = GLMakie.Screen(visible = false)
     display(screen, fig)
 

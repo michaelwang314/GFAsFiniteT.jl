@@ -4,6 +4,7 @@ module GFAsFiniteTGLMakieExt
     using LinearAlgebra
     using GLMakie
     using GeometryBasics
+    import NativeFileDialog
 
     export render!
 

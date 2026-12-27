@@ -190,6 +190,20 @@ function run_simulation!(
         clock.last_reported_step = clock.step
     end
 
+    for callback in system.callbacks
+        if callback.start == 0 && clock.step == 0
+            callback.func(callback.input..., callback.output)
+        end
+    end
+    
+    for trajectory in trajectories
+        if trajectory.start == 0 && clock.step == 0
+            push!(trajectory.history, 
+                deepcopy((bodies = trajectory.tracked_bodies, bonds = trajectory.tracked_bonds))
+            )
+        end
+    end
+
     for _ = 1 : num_steps        
         for interaction in system.interactions
             compute_forces!(interaction)
@@ -211,13 +225,13 @@ function run_simulation!(
         clock.simulation_time = clock.step * clock.dt
 
         for callback in system.callbacks
-            if clock.step >= callback.start && clock.step % callback.period == 0
+            if clock.step >= callback.start && (clock.step - callback.start) % callback.period == 0
                 callback.func(callback.input..., callback.output)
             end
         end
 
         for trajectory in trajectories
-            if clock.step >= trajectory.start && clock.step % trajectory.period == 0
+            if clock.step >= trajectory.start && (clock.step - trajectory.start) % trajectory.period == 0
                 push!(trajectory.history, 
                     deepcopy((bodies = trajectory.tracked_bodies, bonds = trajectory.tracked_bonds))
                 )
