@@ -25,7 +25,7 @@ function initialize_objects(ax, bodies::AbstractVector{<:AbstractBody{2}}, shape
         for offset in offsets for body in bodies
     ])
     plot = scatter!(ax, positions;
-        marker = :circle,
+        marker = Circle,
         markersize = 2 * shape.radius,
         markerspace = :data,
         strokecolor = edgecolor,

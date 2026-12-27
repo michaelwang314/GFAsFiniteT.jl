@@ -119,27 +119,20 @@ function run!()
         for i = 1 : 2, j = 1 : 2
     ]
 
-    bodies = subunits[:]
-    excluders = get_particles(bodies, :c)
+    rigid_bodies = subunits[:]
+    all_particles = get_particles(rigid_bodies)
+    all_bodies = [rigid_bodies; all_particles]
+    excluders = get_particles(rigid_bodies, :c)
 
     # Initialize interactions
     hb_bonds = []
     for j = 1 : 2
-        for (type1, type2) in [(:eu, :wu), (:ed, :wd)]
-            p1 = get_particle(subunits[1, j], type1)
-            p2 = get_particle(subunits[2, j], type2)
-
-            push!(hb_bonds, (p1, p2))
-        end
+        push!(hb_bonds, (get_particle(subunits[1, j], :eu), get_particle(subunits[2, j], :wu)))
+        push!(hb_bonds, (get_particle(subunits[1, j], :ed), get_particle(subunits[2, j], :wd)))
     end
-
     for i = 1 : 2
-        for (type1, type2) in [(:nl, :sl), (:nr, :sr)]
-            p1 = get_particle(subunits[i, 1], type1)
-            p2 = get_particle(subunits[i, 2], type2)
-
-            push!(hb_bonds, (p1, p2))
-        end
+        push!(hb_bonds, (get_particle(subunits[i, 1], :nl), get_particle(subunits[i, 2], :sl)))
+        push!(hb_bonds, (get_particle(subunits[i, 1], :nr), get_particle(subunits[i, 2], :sr)))
     end
 
     hb_bond_list = FixedBondList(hb_bonds, box)
@@ -167,14 +160,9 @@ function run!()
     elseif lj_method == "fixed"
         lj_bonds = []
         push!(lj_bonds, (get_particle(subunits[1, 1], :c), get_particle(subunits[2, 1], :c)))
-        push!(lj_bonds, (get_particle(subunits[2, 1], :c), get_particle(subunits[1, 1], :c)))
         push!(lj_bonds, (get_particle(subunits[1, 2], :c), get_particle(subunits[2, 2], :c)))
-        push!(lj_bonds, (get_particle(subunits[2, 2], :c), get_particle(subunits[1, 2], :c)))
-        
         push!(lj_bonds, (get_particle(subunits[1, 1], :c), get_particle(subunits[1, 2], :c)))
-        push!(lj_bonds, (get_particle(subunits[1, 2], :c), get_particle(subunits[1, 1], :c)))
         push!(lj_bonds, (get_particle(subunits[2, 1], :c), get_particle(subunits[2, 2], :c)))
-        push!(lj_bonds, (get_particle(subunits[2, 2], :c), get_particle(subunits[2, 1], :c)))
 
         σ = a / sqrt(2) * 2^(-1 / 6)
         lj_bond_list = FixedBondList(lj_bonds, box)
@@ -188,7 +176,7 @@ function run!()
     end
 
     # Initialize integrator
-    brownian = Brownian(bodies, kT, dt, box)
+    brownian = Brownian(rigid_bodies, kT, dt, box)
 
     # Initialize callback
     num_bins = 100
@@ -196,17 +184,16 @@ function run!()
 
     # Add components to system
     if lj_method == "celllist"
-        add_components!(system, [bodies, [hb, lj], cell_list, brownian, angle_calculation])
+        add_components!(system, [rigid_bodies, [hb, lj], cell_list, brownian, angle_calculation])
     elseif lj_method == "fixed"
-        add_components!(system, [bodies, [hb, lj], brownian, angle_calculation])
+        add_components!(system, [rigid_bodies, [hb, lj], brownian, angle_calculation])
     end
 
     # Set save interval
-    body_trajectories = Trajectories(bodies, 1000, box; tracked_bonds = get_unique_bond_pairs(hb_bond_list), start = num_steps - 1000 * 100)
-    particle_trajectories = Trajectories(get_particles(bodies), 1000, box; tracked_bonds = get_unique_bond_pairs(hb_bond_list), start = num_steps - 1000 * 100)
+    trajectories = Trajectories(all_bodies, 1000, box; tracked_bonds = get_unique_bond_pairs(hb_bond_list), start = num_steps - 1000 * 100)
 
     # Run simulation
-    run_simulation!(system, num_steps; trajectories = [body_trajectories, particle_trajectories])
+    run_simulation!(system, num_steps; trajectories = trajectories)
 
     # Plot angle distribution
     println("Computing and display angle distribution...")
@@ -226,7 +213,7 @@ function run!()
 
     wait(screen)
 
-    # Render rigid bodies
+    # Render squares only
     shape_info = Graphics.shape_entries(
         :square,
         Graphics.PolygonShape(
@@ -242,24 +229,29 @@ function run!()
         edgecolor = :black,
         edgewidth = 1.5,
     )
-    bond_info = Graphics.bond_entries(
-        [
-            (:eu, :wu),
-            (:ed, :wd),
-            (:nl, :sl),
-            (:nr, :sr),
-        ];
-        color = :red,
-        linewidth = 2,
-    )
-    Graphics.render!(body_trajectories, shape_info; bond_info = bond_info)
+    Graphics.render!(trajectories, shape_info)
 
-    # Render all particles
+    # Render everything
     shape_info = merge(
         Graphics.shape_entries(
+            :square,
+            Graphics.PolygonShape(
+                [
+                    [a / 2, 0.0],
+                    [0.0, a / 2],
+                    [-a / 2, 0.0],
+                    [0.0, -a / 2],
+                ],
+                model_subunit.axes,
+            );
+            color = "#6F9FC6",
+            edgecolor = :black,
+            edgewidth = 1.5,
+        ),
+        Graphics.shape_entries(
             [:eu, :ed, :nl, :nr, :wu, :wd, :sl, :sr],
-            Graphics.DiskShape(0.1);
-            color = :green,
+            Graphics.DiskShape(0.05);
+            color = :red,
             edgecolor = :black,
             edgewidth = 1.5,
         ),
@@ -281,49 +273,26 @@ function run!()
         color = :red,
         linewidth = 2,
     )
-    Graphics.render!(particle_trajectories, shape_info; bond_info = bond_info)
-
-    # Render rigid bodies as disks
-    shape_info = Graphics.shape_entries(
-        :square,
-        Graphics.DiskShape(a / 2);
-        color = "#6F9FC6",
-        edgecolor = :black,
-        edgewidth = 1.5,
-    )
-    bond_info = Graphics.bond_entries(
-        [
-            (:eu, :wu),
-            (:ed, :wd),
-            (:nl, :sl),
-            (:nr, :sr),
-        ];
-        color = :red,
-        linewidth = 2,
-    )
-    Graphics.render!(body_trajectories, shape_info; bond_info = bond_info)
+    Graphics.render!(trajectories, shape_info; bond_info = bond_info)
 
     # Save, load, and render
     println("Saving, loading, and rendering...")
-    save_data(output * "test_system_2D.jld2"; overwrite = false, system = system, trajectories = body_trajectories)
-    data = load_data(output * "test_system_2D.jld2")
+    save_data(output * "tetramer_system_2D_test.jld2"; overwrite = true, system = system, trajectories = trajectories)
+    data = load_data(output * "tetramer_system_2D_test.jld2")
     system = data["system"]
-    body_trajectories = data["trajectories"]
-    run_simulation!(system, 100000; trajectories = body_trajectories)
+    trajectories = data["trajectories"]
+    run_simulation!(system, 100000; trajectories = trajectories)
     println("Run start step: $(system.clock.run_start_step)")
     println("Current step: $(system.clock.step)")
     println("Total steps: $(system.clock.total_steps)")
     println("Simulation time: $(system.clock.simulation_time)")
 
-    save_data(output * "test_trajectories_2D.jld2"; overwrite = false, trajectories = body_trajectories)
-    save_data(output * "test_shape_info_2D.jld2"; overwrite = false, shape_info = shape_info)
-    save_data(output * "test_bond_info_2D.jld2"; overwrite = false, bond_info = bond_info)
-    save_data(output * "test_data_2D.jld2"; overwrite = false, trajectories = body_trajectories, shape_info = shape_info, bond_info = bond_info)
+    save_data(output * "tetramer_trajectory_2D_test.jld2"; overwrite = true, trajectories = trajectories, shape_info = shape_info, bond_info = bond_info)
 
-    data = load_data(output * "test_data_2D.jld2")
-    body_trajectories = data["trajectories"]
+    data = load_data(output * "tetramer_trajectory_2D_test.jld2")
+    trajectories = data["trajectories"]
     shape_info = data["shape_info"]
     bond_info = data["bond_info"]
-    Graphics.render!(body_trajectories, shape_info; bond_info = bond_info)
+    Graphics.render!(trajectories, shape_info; bond_info = bond_info)
 end
 run!()

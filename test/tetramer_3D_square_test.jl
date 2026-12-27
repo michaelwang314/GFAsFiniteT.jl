@@ -17,7 +17,7 @@ function parse_cmd()
             default = 0.0
         "--kbend"
             arg_type = Float64
-            default = 250.0
+            default = 200.0
         "--k"
             arg_type = Float64
             default = 1000.0
@@ -42,16 +42,16 @@ end
 
 function compute_angle_histogram!(subunits::Matrix{RigidBody{3}}, bin_size::Float64, output::Vector{Float64})
     e00 = (
-        subunits[1, 1].particles[3].position + subunits[1, 1].particles[4].position -
-        subunits[1, 1].particles[1].position - subunits[1, 1].particles[2].position
+        subunits[1, 1].particles[2].position + subunits[1, 1].particles[6].position -
+        subunits[1, 1].particles[1].position - subunits[1, 1].particles[5].position
     ) / 2
     e10 = (
-        subunits[2, 1].particles[3].position + subunits[2, 1].particles[4].position -
-        subunits[2, 1].particles[5].position - subunits[2, 1].particles[6].position
+        subunits[2, 1].particles[2].position + subunits[2, 1].particles[6].position -
+        subunits[2, 1].particles[3].position - subunits[2, 1].particles[7].position
     ) / 2
     e01 = (
-        subunits[1, 2].particles[1].position + subunits[1, 2].particles[2].position -
-        subunits[1, 2].particles[7].position - subunits[1, 2].particles[8].position
+        subunits[1, 2].particles[1].position + subunits[1, 2].particles[5].position -
+        subunits[1, 2].particles[4].position - subunits[1, 2].particles[8].position
     ) / 2
 
     norm00 = norm(e00)
@@ -82,7 +82,7 @@ function run!()
     kbend = parsed_args["kbend"]
     k = parsed_args["k"]
     w = sqrt(2 * ktwist / k)
-    t = sqrt(kbend / k)
+    t = sqrt(2 * kbend / k)
     r0 = parsed_args["r0"]
     a = 1.0
 
@@ -104,14 +104,22 @@ function run!()
     # Initialize subunits
     model_subunit = RigidBody(
         [
-            Particle([a / 2, w / 2, t / 2], :eut), Particle([a / 2, -w / 2, t / 2], :edt), 
-            Particle([-w / 2, a / 2, t / 2], :nlt), Particle([w / 2, a / 2, t / 2], :nrt),
-            Particle([-a / 2, w / 2, t / 2], :wut), Particle([-a / 2, -w / 2, t / 2], :wdt),
-            Particle([-w / 2, -a / 2, t / 2], :slt), Particle([w / 2, -a / 2, t / 2], :srt),
-            Particle([a / 2, w / 2, -t / 2], :eub), Particle([a / 2, -w / 2, -t / 2], :edb), 
-            Particle([-w / 2, a / 2, -t / 2], :nlb), Particle([w / 2, a / 2, -t / 2], :nrb),
-            Particle([-a / 2, w / 2, -t / 2], :wub), Particle([-a / 2, -w / 2, -t / 2], :wdb),
-            Particle([-w / 2, -a / 2, -t / 2], :slb), Particle([w / 2, -a / 2, -t / 2], :srb),
+            Particle([a / 2, 0.0, t / 2], :et), 
+            Particle([0.0, a / 2, t / 2], :nt), 
+            Particle([-a / 2, 0.0, t / 2], :wt), 
+            Particle([0.0, -a / 2, t / 2], :st),
+            Particle([a / 2, 0.0, -t / 2], :eb), 
+            Particle([0.0, a / 2, -t / 2], :nb), 
+            Particle([-a / 2, 0.0, -t / 2], :wb), 
+            Particle([0.0, -a / 2, -t / 2], :sb),
+            Particle([a / 2, w / 2, 0.0], :eu), 
+            Particle([a / 2, -w / 2, 0.0], :ed),
+            Particle([-w / 2, a / 2, 0.0], :nl),
+            Particle([w / 2, a / 2, 0.0], :nr),
+            Particle([-a / 2, w / 2, 0.0], :wu), 
+            Particle([-a / 2, -w / 2, 0.0], :wd),
+            Particle([-w / 2, -a / 2, 0.0], :sl),
+            Particle([w / 2, -a / 2, 0.0], :sr),
             Particle([0.0, 0.0, 0.0], :c),
         ], 
         :cuboid,
@@ -129,41 +137,38 @@ function run!()
         for i = 1 : 2, j = 1 : 2
     ]
 
-    bodies = subunits[:]
-    excluders = get_particles(bodies, :c)
+    rigid_bodies = subunits[:]
+    all_particles = get_particles(rigid_bodies)
+    all_bodies = [rigid_bodies; all_particles]
+    excluders = get_particles(rigid_bodies, :c)
 
     # Initialize interactions
     hb_bonds = []
     for j = 1 : 2
-        for (type1, type2) in [(:eut, :wut), (:edt, :wdt), (:eub, :wub), (:edb, :wdb)]
-            p1 = get_particle(subunits[1, j], type1)
-            p2 = get_particle(subunits[2, j], type2)
-
-            push!(hb_bonds, (p1, p2))
-        end
+        push!(hb_bonds, (get_particle(subunits[1, j], :et), get_particle(subunits[2, j], :wt)))
+        push!(hb_bonds, (get_particle(subunits[1, j], :eb), get_particle(subunits[2, j], :wb)))
+        push!(hb_bonds, (get_particle(subunits[1, j], :eu), get_particle(subunits[2, j], :wu)))
+        push!(hb_bonds, (get_particle(subunits[1, j], :ed), get_particle(subunits[2, j], :wd)))
     end
-
     for i = 1 : 2
-        for (type1, type2) in [(:nlt, :slt), (:nrt, :srt), (:nlb, :slb), (:nrb, :srb)]
-            p1 = get_particle(subunits[i, 1], type1)
-            p2 = get_particle(subunits[i, 2], type2)
-
-            push!(hb_bonds, (p1, p2))
-        end
+        push!(hb_bonds, (get_particle(subunits[i, 1], :nt), get_particle(subunits[i, 2], :st)))
+        push!(hb_bonds, (get_particle(subunits[i, 1], :nb), get_particle(subunits[i, 2], :sb)))
+        push!(hb_bonds, (get_particle(subunits[i, 1], :nl), get_particle(subunits[i, 2], :sl)))
+        push!(hb_bonds, (get_particle(subunits[i, 1], :nr), get_particle(subunits[i, 2], :sr)))
     end
 
     hb_bond_list = FixedBondList(hb_bonds, box)
     hb_params = HarmonicBondParameters(k, r0)
     hb = HarmonicBond(
         [
-            (:eut, :wut, hb_params), 
-            (:edt, :wdt, hb_params),
-            (:nlt, :slt, hb_params), 
-            (:nrt, :srt, hb_params),
-            (:eub, :wub, hb_params), 
-            (:edb, :wdb, hb_params),
-            (:nlb, :slb, hb_params), 
-            (:nrb, :srb, hb_params),
+            (:et, :wt, hb_params), 
+            (:eb, :wb, hb_params),
+            (:eu, :wu, hb_params), 
+            (:ed, :wd, hb_params),
+            (:nt, :st, hb_params), 
+            (:nb, :sb, hb_params),
+            (:nl, :sl, hb_params), 
+            (:nr, :sr, hb_params),
         ], 
         hb_bond_list,
     )
@@ -181,14 +186,9 @@ function run!()
     elseif lj_method == "fixed"
         lj_bonds = []
         push!(lj_bonds, (get_particle(subunits[1, 1], :c), get_particle(subunits[2, 1], :c)))
-        push!(lj_bonds, (get_particle(subunits[2, 1], :c), get_particle(subunits[1, 1], :c)))
         push!(lj_bonds, (get_particle(subunits[1, 2], :c), get_particle(subunits[2, 2], :c)))
-        push!(lj_bonds, (get_particle(subunits[2, 2], :c), get_particle(subunits[1, 2], :c)))
-        
         push!(lj_bonds, (get_particle(subunits[1, 1], :c), get_particle(subunits[1, 2], :c)))
-        push!(lj_bonds, (get_particle(subunits[1, 2], :c), get_particle(subunits[1, 1], :c)))
         push!(lj_bonds, (get_particle(subunits[2, 1], :c), get_particle(subunits[2, 2], :c)))
-        push!(lj_bonds, (get_particle(subunits[2, 2], :c), get_particle(subunits[2, 1], :c)))
 
         σ = a / sqrt(2) * 2^(-1 / 6)
         lj_bond_list = FixedBondList(lj_bonds, box)
@@ -202,7 +202,7 @@ function run!()
     end
 
     # Initialize integrator
-    brownian = Brownian(bodies, kT, dt, box)
+    brownian = Brownian(rigid_bodies, kT, dt, box)
 
     # Initialize callback
     num_bins = 100
@@ -210,17 +210,16 @@ function run!()
 
     # Add components to system
     if lj_method == "celllist"
-        add_components!(system, [bodies, [hb, lj], cell_list, brownian, angle_calculation])
+        add_components!(system, [rigid_bodies, [hb, lj], cell_list, brownian, angle_calculation])
     elseif lj_method == "fixed"
-        add_components!(system, [bodies, [hb, lj], brownian, angle_calculation])
+        add_components!(system, [rigid_bodies, [hb, lj], brownian, angle_calculation])
     end
 
     # Set save interval
-    body_trajectories = Trajectories(bodies, 1000, box; tracked_bonds = get_unique_bond_pairs(hb_bond_list), start = num_steps - 1000 * 100)
-    particle_trajectories = Trajectories(get_particles(bodies), 1000, box; tracked_bonds = get_unique_bond_pairs(hb_bond_list), start = num_steps - 1000 * 100)
+    trajectories = Trajectories(all_bodies, 1000, box; tracked_bonds = get_unique_bond_pairs(hb_bond_list), start = num_steps - 1000 * 100)
 
     # Run simulation
-    run_simulation!(system, num_steps; trajectories = [body_trajectories, particle_trajectories])
+    run_simulation!(system, num_steps; trajectories = trajectories)
 
     # Plot angle distribution
     println("Computing and display angle distribution...")
@@ -240,7 +239,7 @@ function run!()
 
     wait(screen)
 
-    # Render rigid bodies
+    # Render cuboids only
     shape_info = Graphics.shape_entries(
         :cuboid,
         Graphics.PolyhedronShape(
@@ -262,118 +261,84 @@ function run!()
         edgecolor = :black,
         edgewidth = 1.5,
     )
-    bond_info = merge(
-        Graphics.bond_entries(
-            [
-                (:eut, :wut),
-                (:edt, :wdt),
-                (:nlt, :slt),
-                (:nrt, :srt),
-            ];
-            color = :red,
-            linewidth = 2,
-        ),
-        Graphics.bond_entries(
-            [
-                (:eub, :wub),
-                (:edb, :wdb),
-                (:nlb, :slb),
-                (:nrb, :srb),
-            ];
-            color = :blue,
-            linewidth = 2,
-        ),
-    )
-    Graphics.render!(body_trajectories, shape_info; bond_info = bond_info)
+    Graphics.render!(trajectories, shape_info)
 
-    # Render all particles
+    # Render everything
     shape_info = merge(
         Graphics.shape_entries(
-            [:eut, :edt, :nlt, :nrt, :wut, :wdt, :slt, :srt, :eub, :edb, :nlb, :nrb, :wub, :wdb, :slb, :srb],
-            Graphics.SphereShape(0.05);
-            color = :green,
+            :cuboid,
+            Graphics.PolyhedronShape(
+                [
+                    [a / 2, 0.0, t / 2], [0.0, a / 2, t / 2], [-a / 2, 0.0, t / 2], [0.0, -a / 2, t / 2],
+                    [a / 2, 0.0, -t / 2], [0.0, a / 2, -t / 2], [-a / 2, 0.0, -t / 2], [0.0, -a / 2, -t / 2],
+                ],
+                [
+                    [1, 2, 3, 4],
+                    [8, 7, 6, 5],
+                    [1, 5, 6, 2],
+                    [2, 6, 7, 3],
+                    [3, 7, 8, 4],
+                    [4, 8, 5, 1],
+                ],
+                model_subunit.axes,
+            );
+            color = "#6F9FC6",
+            edgecolor = :black,
+            edgewidth = 1.5,
         ),
         Graphics.shape_entries(
-            :c,
-            Graphics.SphereShape(a / (2 * sqrt(2)));
-            color = :gray,
+            [:et, :nt, :wt, :st],
+            Graphics.SphereShape(0.05);
+            color = :red,
         ),
+        Graphics.shape_entries(
+            [:eb, :nb, :wb, :sb],
+            Graphics.SphereShape(0.05);
+            color = :blue,
+        ),
+        Graphics.shape_entries(
+            [:eu, :ed, :nl, :nr, :wu, :wd, :sl, :sr],
+            Graphics.SphereShape(0.05);
+            color = :green,
+        )
     )
     bond_info = merge(
         Graphics.bond_entries(
-            [
-                (:eut, :wut),
-                (:edt, :wdt),
-                (:nlt, :slt),
-                (:nrt, :srt),
-            ];
+            [(:et, :wt), (:nt, :st)];
             color = :red,
             linewidth = 2,
         ),
         Graphics.bond_entries(
-            [
-                (:eub, :wub),
-                (:edb, :wdb),
-                (:nlb, :slb),
-                (:nrb, :srb),
-            ];
+            [(:eb, :wb), (:nb, :sb)];
             color = :blue,
             linewidth = 2,
         ),
-    )
-    Graphics.render!(particle_trajectories, shape_info; bond_info = bond_info)
-
-    # Render rigid bodies as spheres
-    shape_info = Graphics.shape_entries(
-        :cuboid,
-        Graphics.SphereShape(a / 2);
-        color = "#6F9FC6",
-    )
-    bond_info = merge(
         Graphics.bond_entries(
-            [
-                (:eut, :wut),
-                (:edt, :wdt),
-                (:nlt, :slt),
-                (:nrt, :srt),
-            ];
-            color = :red,
-            linewidth = 2,
-        ),
-        Graphics.bond_entries(
-            [
-                (:eub, :wub),
-                (:edb, :wdb),
-                (:nlb, :slb),
-                (:nrb, :srb),
-            ];
-            color = :blue,
+            [(:eu, :wu), (:ed, :ed), (:nl, :sl), (:nr, :sr)];
+            color = :green,
             linewidth = 2,
         ),
     )
-    Graphics.render!(body_trajectories, shape_info; bond_info = bond_info)
+    Graphics.render!(trajectories, shape_info; bond_info = bond_info)
 
-    # Save, load, and render
-    println("Saving, loading, and rendering...")
-    save_data(output * "test_system_3D.jld2"; overwrite = false, system = system, trajectories = body_trajectories)
-    data = load_data(output * "test_system_3D.jld2")
+    # Save, load, run again, and render
+    println("Saving, loading, running, and rendering...")
+    save_data(output * "tetramer_system_3D_test.jld2"; overwrite = true, system = system, trajectories = trajectories)
+    data = load_data(output * "tetramer_system_3D_test.jld2")
     system = data["system"]
-    body_trajectories = data["trajectories"]
-    run_simulation!(system, 100000; trajectories = body_trajectories)
+    trajectories = data["trajectories"]
+    run_simulation!(system, 100000; trajectories = trajectories)
     println("Run start step: $(system.clock.run_start_step)")
     println("Current step: $(system.clock.step)")
     println("Total steps: $(system.clock.total_steps)")
     println("Simulation time: $(system.clock.simulation_time)")
 
-    save_data(output * "test_trajectories_3D.jld2"; overwrite = false, trajectories = body_trajectories)
-    save_data(output * "test_shape_info_3D.jld2"; overwrite = false, shape_info = shape_info)
-    save_data(output * "test_bond_info_3D.jld2"; overwrite = false, bond_info = bond_info)
-    save_data(output * "test_data_3D.jld2"; overwrite = false, trajectories = body_trajectories, shape_info = shape_info, bond_info = bond_info)
+    save_data(output * "tetramer_trajectory_3D_test.jld2"; overwrite = true, trajectories = trajectories, shape_info = shape_info, bond_info = bond_info)
 
-    data = load_data(output * "test_data_3D.jld2")
-    body_trajectories = data["trajectories"]
+    data = load_data(output * "tetramer_trajectory_3D_test.jld2")
+    trajectories = data["trajectories"]
     shape_info = data["shape_info"]
     bond_info = data["bond_info"]
-    Graphics.render!(body_trajectories, shape_info; bond_info = bond_info)
+    Graphics.render!(trajectories, shape_info; bond_info = bond_info)
 end
 run!()

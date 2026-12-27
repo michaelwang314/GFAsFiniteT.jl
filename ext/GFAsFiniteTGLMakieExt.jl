@@ -6,8 +6,6 @@ module GFAsFiniteTGLMakieExt
     using GeometryBasics
     import NativeFileDialog
 
-    export render!
-
     include("visualization/shapes.jl")
     include("visualization/render.jl")
 end
