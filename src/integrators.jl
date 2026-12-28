@@ -102,7 +102,7 @@ function update_body!(rigid_body::RigidBody{3}, kT::Float64, dt::Float64, box::S
     end
 
     Δθ = zero(SVector{3, Float64})
-    for i in 1:3
+    for i in 1 : 3
         axis = SVector{3, Float64}(rigid_body.axes[i])
         dt_rot = dt * rigid_body.μ_rot[i]
 

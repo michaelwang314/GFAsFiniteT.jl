@@ -140,7 +140,8 @@ function run!()
             (:nl, :sl, hb_params), 
             (:nr, :sr, hb_params),
         ], 
-        hb_bond_list,
+        hb_bond_list;
+        multithreaded = true
     )
 
     if lj_method == "celllist"
@@ -151,7 +152,8 @@ function run!()
             [
                 (:c, :c, lj_params),
             ],
-            cell_list,
+            cell_list;
+            multithreaded = true
         )
     elseif lj_method == "fixed"
         lj_bonds = []
@@ -169,12 +171,13 @@ function run!()
             [
                 (:c, :c, lj_params),
             ],
-            lj_bond_list,
+            lj_bond_list;
+            multithreaded = true
         )
     end
 
     # Initialize integrator
-    brownian = Brownian(rigid_bodies, kT, dt, box)
+    brownian = Brownian(rigid_bodies, kT, dt, box; multithreaded = true)
 
     # Add components to system
     if lj_method == "celllist"
@@ -184,7 +187,9 @@ function run!()
     end
 
     # Set save interval
-    trajectories = Trajectories(all_bodies, 1000, box; tracked_bonds = get_unique_bond_pairs(hb_bond_list), start = num_steps - 1000 * 100)
+    trajectories = Trajectories(all_bodies, 10000, box; 
+        tracked_bonds = get_unique_bond_pairs(hb_bond_list), start = num_steps - 10000 * 300
+    )
 
     # Run simulation
     run_simulation!(system, num_steps; trajectories = trajectories)
@@ -211,9 +216,9 @@ function run!()
         edgecolor = :black,
         edgewidth = 1.5,
     )
-    Graphics.render!(trajectories, shape_info)
+    Graphics.render!(trajectories, shape_info; show_box = false)
 
-    save_data(output * "square_twist_sheet_system_test.jld2"; overwrite = true, system = system, trajectories = trajectories)
-    save_data(output * "square_twist_sheet_trajectory_test.jld2"; overwrite = true, trajectories = trajectories, shape_info = shape_info)
+    #save_data(output * "square_twist_sheet_system_test.jld2"; overwrite = true, system = system, trajectories = trajectories)
+    #save_data(output * "square_twist_sheet_trajectory_test.jld2"; overwrite = true, trajectories = trajectories, shape_info = shape_info)
 end
 run!()

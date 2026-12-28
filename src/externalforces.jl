@@ -33,7 +33,7 @@ end
 function HarmonicTrap(k::Float64, r0::AbstractVector, particles::Vector{Particle{dim}}; multithreaded::Bool = false) where dim
     r0 = SVector{dim, Float64}(r0)
 
-    return HarmonicBond{dim}(k, r0, particles, multithreaded)
+    return HarmonicTrap{dim}(k, r0, particles, multithreaded)
 end
 
 function compute_forces!(harmonic_trap::HarmonicTrap{dim}) where dim

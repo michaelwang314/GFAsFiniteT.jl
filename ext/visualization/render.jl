@@ -721,13 +721,8 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
     box_extent = maximum(box)
     up = Vec3f(0, 0, 1)
 
-    function reset_camera!(periodic)
-        scale = periodic ? 3.0 : 1.0
-        eye = Point3f(box_center .+ scale * box_extent .* Vec3f(1.5, -2.0, 1.2))
-        update_cam!(scene, eye, box_center, up)
-    end
-
-    reset_camera!(false)
+    eye = Point3f(box_center .+ box_extent .* Vec3f(1.5, -2.0, 1.2))
+    update_cam!(scene, eye, box_center, up)
 
     if show_box
         draw_simulation_box!(scene, box)
@@ -818,16 +813,13 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
         end
     end
 
-    on(reset_view.clicks) do _
-        reset_camera!(periodic_toggle.active[])
-    end
-
     # Export using a separate figure without the interactive controls.
     exporting = Ref(false)
 
     function initialize_export(frame)
         export_size = Tuple(round.(Int, widths(scene.viewport[])))
         export_fig = Figure(size = export_size)
+
         # Disable automatic centering on the export scene. Otherwise Makie's
         # display/recording initialization can replace the selected camera.
         export_ax = LScene(export_fig[1, 1], show_axis = false,
@@ -882,6 +874,7 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
         update_cam!(export_scene, source_camera.eyeposition[],
             source_camera.lookat[], source_camera.upvector[])
         export_camera.settings.center[] = false
+
         return export_fig, export_screen, update_export_frame!
     end
 
@@ -898,6 +891,7 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
             try
                 frame = frame_slider.value[]
                 _, export_screen, _ = initialize_export(frame)
+
                 # Capture the initialized screen, avoiding a second camera reset.
                 save(filename, GLMakie.colorbuffer(export_screen))
                 println("Saved snapshot: $filename")
@@ -924,6 +918,7 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
         @async begin
             try
                 export_fig, _, update_export_frame! = initialize_export(1)
+
                 # VideoStream normally calls update_state_before_display!, which
                 # recenters 3D scenes. Skip this implicit reset when recording.
                 # Makie uses its bundled FFMPEG_jll encoder automatically.
@@ -947,6 +942,33 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
     display(screen, fig)
 
     GLMakie.colorbuffer(screen)
+
+    # Store the initial camera state
+    camera = cameracontrols(scene)
+    initial_camera = (
+        eyeposition = camera.eyeposition[],
+        lookat = camera.lookat[],
+        upvector = camera.upvector[],
+        fov = camera.fov[],
+        near = camera.near[],
+        far = camera.far[],
+    )
+
+    camera.settings.center[] = false
+
+    on(reset_view.clicks) do _
+        camera.fov[] = initial_camera.fov
+        camera.near[] = initial_camera.near
+        camera.far[] = initial_camera.far
+
+        update_cam!(
+            scene,
+            initial_camera.eyeposition,
+            initial_camera.lookat,
+            initial_camera.upvector
+        )
+    end
+
     GLMakie.set_screen_visibility!(screen, true)
 
     wait(screen)
