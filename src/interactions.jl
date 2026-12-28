@@ -23,7 +23,29 @@ function LennardJones(parameters::Vector{Tuple{Symbol, Symbol, LennardJonesParam
         symmetrized_parameters[type1, type2] = symmetrized_parameters[type2, type1] = params
     end
 
+    if neighbor_list isa FixedBondList
+        for (particle, neighbors) in neighbor_list.bonds
+            for neighbor in neighbors
+                if !haskey(symmetrized_parameters, (particle.type, neighbor.type))
+                    throw(ArgumentError("Missing interaction parameters for bond between $(particle.type) and $(neighbor.type)"))
+                end
+            end
+        end
+    end
+
     return LennardJones{dim, NeighborListType}(symmetrized_parameters, neighbor_list, multithreaded)
+end
+
+function LennardJones(parameters::LennardJonesParameters, bond_list::FixedBondList{dim}; multithreaded::Bool = false) where dim
+    symmetrized_parameters = Dict{Tuple{Symbol, Symbol}, LennardJonesParameters}()
+
+    for (particle, neighbors) in bond_list.bonds
+        for neighbor in neighbors
+            symmetrized_parameters[particle.type, neighbor.type] = parameters
+        end
+    end
+
+    return LennardJones{dim, FixedBondList{dim}}(symmetrized_parameters, bond_list, multithreaded)
 end
 
 function compute_forces!(lennard_jones::LennardJones{dim, CellList{dim}}) where dim
@@ -115,7 +137,29 @@ function Morse(parameters::Vector{Tuple{Symbol, Symbol, MorseParameters}}, neigh
         symmetrized_parameters[type1, type2] = symmetrized_parameters[type2, type1] = params
     end
 
+    if neighbor_list isa FixedBondList
+        for (particle, neighbors) in neighbor_list.bonds
+            for neighbor in neighbors
+                if !haskey(symmetrized_parameters, (particle.type, neighbor.type))
+                    throw(ArgumentError("Missing interaction parameters for bond between $(particle.type) and $(neighbor.type)"))
+                end
+            end
+        end
+    end
+
     return Morse{dim, NeighborListType}(symmetrized_parameters, neighbor_list, multithreaded)
+end
+
+function Morse(parameters::MorseParameters, bond_list::FixedBondList{dim}; multithreaded::Bool = false) where dim
+    symmetrized_parameters = Dict{Tuple{Symbol, Symbol}, MorseParameters}()
+
+    for (particle, neighbors) in bond_list.bonds
+        for neighbor in neighbors
+            symmetrized_parameters[particle.type, neighbor.type] = parameters
+        end
+    end
+
+    return Morse{dim, FixedBondList{dim}}(symmetrized_parameters, bond_list, multithreaded)
 end
 
 function compute_forces!(morse::Morse{dim, CellList{dim}}) where dim
@@ -210,8 +254,20 @@ function HarmonicBond(parameters::Vector{Tuple{Symbol, Symbol, HarmonicBondParam
     for (particle, neighbors) in bond_list.bonds
         for neighbor in neighbors
             if !haskey(symmetrized_parameters, (particle.type, neighbor.type))
-                throw(ArgumentError("Missing harmonic bond parameters for $(particle.type) and $(neighbor.type)"))
+                throw(ArgumentError("Missing interaction parameters for bond between $(particle.type) and $(neighbor.type)"))
             end
+        end
+    end
+
+    return HarmonicBond{dim}(symmetrized_parameters, bond_list, multithreaded)
+end
+
+function HarmonicBond(parameters::HarmonicBondParameters, bond_list::FixedBondList{dim}; multithreaded::Bool = false) where dim
+    symmetrized_parameters = Dict{Tuple{Symbol, Symbol}, HarmonicBondParameters}()
+
+    for (particle, neighbors) in bond_list.bonds
+        for neighbor in neighbors
+            symmetrized_parameters[particle.type, neighbor.type] = parameters
         end
     end
 
