@@ -451,7 +451,65 @@ function create_controls(fig, num_frames, start_step, step_period)
     save_snapshot = Button(export_controls[1, 1],
         label = "Save Snapshot", height = 30)
     save_movie = Button(export_controls[1, 2],
-        label = "Save Movie", height = 30)
+        label = "Save Movie", width = 130, height = 30)
+
+    movie_progress = Observable{Union{Nothing, Int}}(nothing)
+
+    movie_saving = lift(movie_progress) do progress
+        !isnothing(progress)
+    end
+
+    progress_width = lift(movie_progress) do progress
+        Relative(isnothing(progress) ? 1.0 : max(progress, 1) / 100)
+    end
+
+    progress_visible = lift(movie_progress) do progress
+        !isnothing(progress) && progress > 0
+    end
+
+    progress_label = lift(movie_progress) do progress
+        isnothing(progress) ? "" : "Saving: $progress%"
+    end
+
+    Box(
+        export_controls[1, 2],
+        color = :gray90,
+        height = 30,
+        strokewidth = 0,
+        tellwidth = false,
+        tellheight = false,
+        visible = movie_saving,
+        z = -2
+    )
+
+    Box(
+        export_controls[1, 2],
+        color = "#6F9FC6",
+        width = progress_width,
+        height = 30,
+        halign = :left,
+        strokewidth = 0,
+        tellwidth = false,
+        tellheight = false,
+        visible = progress_visible,
+        z = -1
+    )
+
+    Label(
+        export_controls[1, 2],
+        progress_label,
+        halign = :center,
+        valign = :center,
+        tellwidth = false,
+        tellheight = false,
+        fontsize = 14,
+        color = :black,
+        visible = movie_saving
+    )
+
+    on(movie_saving) do saving
+        save_movie.blockscene.visible[] = !saving
+    end
 
     return (
         frame_slider,
@@ -460,7 +518,8 @@ function create_controls(fig, num_frames, start_step, step_period)
         play_button,
         fps_input,
         save_snapshot,
-        save_movie
+        save_movie,
+        movie_progress
     )
 end
 
@@ -486,7 +545,7 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
         draw_simulation_box!(ax, box)
     end
 
-    frame_slider, reset_view, periodic_toggle, play_button, fps_input, save_snapshot, save_movie =
+    frame_slider, reset_view, periodic_toggle, play_button, fps_input, save_snapshot, save_movie, movie_progress =
         create_controls(fig, length(history), trajectories.start, trajectories.period)
 
     # 3. Initialize graphical objects
@@ -677,15 +736,27 @@ function render!(trajectories::Trajectories{2}, shape_info::AbstractDict{Symbol,
         play_button.label[] = "Play"
         @async begin
             try
+                movie_progress[] = 0
+                yield()
+
                 export_fig, update_export_frame! = initialize_export(1)
                 record(export_fig, filename, 1:length(history);
                     framerate = round(Int, fps[]), px_per_unit = EXPORT_PX_PER_UNIT) do frame
                     update_export_frame!(frame)
+
+                    progress = 100 * (frame - 1) ÷ length(history)
+                    if progress != movie_progress[]
+                        movie_progress[] = progress
+                        yield()
+                    end
                 end
+                movie_progress[] = 100
                 println("Saved movie: $filename")
+                sleep(0.15)
             catch err
                 @error "Failed to save movie" exception = (err, catch_backtrace())
             finally
+                movie_progress[] = nothing
                 exporting[] = false
             end
         end
@@ -728,7 +799,7 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
         draw_simulation_box!(scene, box)
     end
 
-    frame_slider, reset_view, periodic_toggle, play_button, fps_input, save_snapshot, save_movie =
+    frame_slider, reset_view, periodic_toggle, play_button, fps_input, save_snapshot, save_movie, movie_progress =
         create_controls(fig, length(history), trajectories.start, trajectories.period)
 
     # 3. Initialize graphical objects
@@ -917,6 +988,9 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
         play_button.label[] = "Play"
         @async begin
             try
+                movie_progress[] = 0
+                yield()
+
                 export_fig, _, update_export_frame! = initialize_export(1)
 
                 # VideoStream normally calls update_state_before_display!, which
@@ -926,11 +1000,20 @@ function render!(trajectories::Trajectories{3}, shape_info::AbstractDict{Symbol,
                     framerate = round(Int, fps[]), update = false,
                     px_per_unit = EXPORT_PX_PER_UNIT) do frame
                     update_export_frame!(frame)
+
+                    progress = 100 * (frame - 1) ÷ length(history)
+                    if progress != movie_progress[]
+                        movie_progress[] = progress
+                        yield()
+                    end
                 end
+                movie_progress[] = 100
                 println("Saved movie: $filename")
+                sleep(0.15)
             catch err
                 @error "Failed to save movie" exception = (err, catch_backtrace())
             finally
+                movie_progress[] = nothing
                 exporting[] = false
             end
         end
