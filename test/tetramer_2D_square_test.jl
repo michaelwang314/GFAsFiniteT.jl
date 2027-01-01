@@ -148,11 +148,11 @@ function run!()
     )
     # Equivalently: hb = HarmonicBond(hb_params, hb_bond_list; multithreaded = true)
 
+    σ = a / sqrt(2) * 2^(-1 / 6)
+    r_cut = 2^(1 / 6) * σ
     if lj_method == "celllist"
-        σ = a / sqrt(2) * 2^(-1 / 6)
-        r_cut = 2^(1 / 6) * σ
         cell_list, _ = CellList(excluders, r_cut, box)
-        lj_params = LennardJonesParameters(1.0, σ, 2^(1 / 6) * σ)
+        lj_params = LennardJonesParameters(1.0, σ, r_cut)
         lj = LennardJones(
             [
                 (:c, :c, lj_params),
@@ -166,9 +166,8 @@ function run!()
         push!(lj_bonds, (get_particle(subunits[1, 1], :c), get_particle(subunits[1, 2], :c)))
         push!(lj_bonds, (get_particle(subunits[2, 1], :c), get_particle(subunits[2, 2], :c)))
 
-        σ = a / sqrt(2) * 2^(-1 / 6)
         lj_bond_list = FixedBondList(lj_bonds, box)
-        lj_params = LennardJonesParameters(1.0, σ, 2^(1 / 6) * σ)
+        lj_params = LennardJonesParameters(1.0, σ, r_cut)
         lj = LennardJones(
             [
                 (:c, :c, lj_params),
