@@ -143,10 +143,12 @@ function run!()
         hb_bond_list;
         multithreaded = true
     )
+    # Equivalently: hb = HarmonicBond(hb_params, hb_bond_list; multithreaded = true)
 
     if lj_method == "celllist"
         σ = a / sqrt(2) * 2^(-1 / 6)
-        cell_list, _ = CellList(excluders, σ, box)
+        r_cut = 2^(1 / 6) * σ
+        cell_list, _ = CellList(excluders, r_cut, box)
         lj_params = LennardJonesParameters(1.0, σ, 2^(1 / 6) * σ)
         lj = LennardJones(
             [
